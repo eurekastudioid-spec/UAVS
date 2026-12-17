@@ -1,0 +1,16 @@
+@theme {
+  --color-studio-950: #040814;
+  --color-studio-900: #080f1e;
+  --color-studio-850: #0c1629;
+  --color-studio-800: #111d34;
+  --color-studio-700: #1b2a46;
+  --color-studio-600: #293d61;
+  --color-studio-500: #3c5585;
+  --color-studio-400: #7189b1;
+  --color-studio-300: #a4b8d6;
+  --color-studio-200: #cbd8ea;
+  --color-studio-100: #e8eef8;
+
+  --shadow-panel: 0 18px 50px -24px rgba(0, 0, 0, 0.85);
+  --shadow-glow-blue: 0 0 0 1px rgba(56, 189, 248, 0.28), 0 16px 40px -18px rgba(14, 165, 233, 0.5);
+}

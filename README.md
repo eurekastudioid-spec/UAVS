@@ -1,0 +1,412 @@
+# ULTIMATE AUTO VIDEO STUDIO
+
+Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja dengan file lokal,
+**web app** untuk manajemen, dan **backend API** sebagai jembatan keduanya.
+
+> **Status saat ini: PHASE 7 selesai (YouTube Agent).**
+> Audio Engine, Playlist Manager, Timeline Planner L1–L4, Render Queue, visual efek, editor
+> lirik dan timeline, serta YouTube Agent sudah aktif. Modul berikutnya (Hybrid Worker, Lisensi,
+> rilis) dijadwalkan pada FASE 8–10. Lihat [docs/phase-7.md](docs/phase-7.md) untuk rincian fase
+> terakhir.
+
+![Project Manager](docs/screenshots/project-manager-1440.png)
+
+## Yang sudah bekerja
+
+**PHASE 0 — fondasi**
+
+- Monorepo npm workspaces + paket Python: `apps/`, `packages/`, `backend/`, `engine/`,
+  `infrastructure/`, `docs/`, `scripts/`, `tests/`.
+- Backend FastAPI dengan `GET /api/v1/health` yang memeriksa database dan revisi migrasi, OpenAPI di
+  `/docs`, dan CORS terbatas.
+- Database 27 tabel (SQLAlchemy 2 + Alembic). SQLite lokal; PostgreSQL didukung lewat `DATABASE_URL`.
+- Web shell React dengan 12 menu sidebar, Dashboard status nyata, Settings untuk mengubah dan menguji
+  alamat backend, halaman modul yang jujur tanpa tombol palsu, tema gelap navy, responsif.
+- Kontrak bersama: tipe health (`@satset/shared-types`), skema proyek berversi Zod
+  (`@satset/project-schema`), klien HTTP bertipe (`@satset/api-client`), komponen UI ala shadcn/ui
+  (`@satset/ui`).
+- Desktop shell Tauri 2 + Rust dengan perintah native `pick_folder`, izin minimum, dan CSP.
+- Docker Compose untuk PostgreSQL, Redis, backend, dan web (nginx).
+
+**PHASE 1 — Project Manager, Config Manager, Asset Scanner**
+
+- **Project Manager** di web: daftar proyek dengan pencarian dan saringan status, buat proyek dengan
+  preset awal, ubah identitas, duplikat, ekspor, impor, dan hapus dengan konfirmasi.
+- **Config Manager**: konfigurasi proyek berversi (`schemaVersion 1`) dengan validasi Zod di web dan
+  Pydantic ketat di backend. Auto-save (debounce 900 ms), riwayat versi, lihat JSON, dan pulihkan
+  versi lama tanpa menghapus riwayat. Menyimpan isi yang sama tidak menambah versi.
+- **Preset**: tiga preset bawaan (YouTube 1080p 30fps, 1080p 60fps, 4K 60fps H.265) dan preset
+  milik pengguna. Preset hanya menimpa pengaturan render dan playlist.
+- **Ekspor/impor** dokumen JSON `satset-studio.project` formatVersion 1. Nama yang bentrok saat
+  impor diberi akhiran `(impor)`.
+- **Pemindai aset** (`engine/scanner`): validasi file, metadata nyata (durasi, resolusi, FPS, codec,
+  bitrate, sample rate, kanal, SHA-256), thumbnail JPEG 320×180 untuk gambar, frame video, dan
+  waveform audio. File rusak ditandai tidak valid dengan pesan jelas. Rescan menyinkronkan aset dan
+  membersihkan thumbnail aset yang hilang.
+- **Isolasi data awal**: workspace lokal dibuat otomatis; header `X-Organization-Id` memisahkan data
+  antarorganisasi di API (belum menjadi batas keamanan karena autentikasi baru ada di FASE 9).
+- **Pengujian**: tes backend (pytest), tes JavaScript (Vitest), typecheck, dan build.
+
+**PHASE 2 — Audio Engine**
+
+- **Audio Studio** di web: pilih proyek dan aset audio, lalu jalankan analisis atau normalisasi.
+- **Analisis audio** (`engine/audio`): metadata nyata, loudness EBU R128, waveform, dan cache audio.
+- **Normalisasi** ke target LUFS dengan true peak dan LRA; hasil disimpan di cache dan metadata aset.
+- **Cache audio** dapat dilihat dan dikosongkan dari halaman Audio Studio.
+
+**PHASE 3 — Playlist Manager dan Timeline Planner**
+
+- **Playlist Manager** di web: buat playlist, tambah track audio, dan atur urutan track.
+- **Timeline Planner** dengan empat mode: L1 satu visual berulang, L2 visual acak, L3 visual berurutan,
+  dan L4 audio serta visual acak.
+- Dukungan Pin Top 3, hindari duplikat, target durasi, dan visual assignment per proyek.
+
+**PHASE 4 — Render Queue**
+
+- **Render Queue** di web: pilih proyek, buat render job, pantau progres, batalkan job, dan lihat log.
+- **Render FFmpeg** di backend: encoder probe dengan fallback ke `libx264`, antrean worker in-process,
+  progres nyata, pembatalan, dan validasi file output.
+- Hasil render disimpan di folder output proyek di bawah `data/renders/`.
+
+**PHASE 5 — Visual Studio, Looper, Visualizer**
+
+- **Video Studio** di web: gerakan kamera (Ken Burns, zoom, pan), color grading (brightness, contrast,
+  saturation), dan transisi fade antarsegmen.
+- **Looper Studio**: visual video yang lebih pendek dari audio diulang sampai durasi segmen selesai.
+- **Visualizer**: waveform, frequency bars, dan spectrum dengan warna, posisi, serta transparansi.
+- Pengaturan visual disimpan per proyek dan dipakai langsung oleh render job berikutnya.
+
+**PHASE 6 — Lyrics & Karaoke dan Timeline Editor**
+
+- **Lyrics & Karaoke** di web: impor lirik LRC, SRT, atau TXT, edit timestamp dan teks per baris,
+  simpan, hapus, dan cek sinkronisasi dengan audio proyek lewat preview karaoke.
+- **Parser lirik** (`engine/lyrics`): LRC dengan timestamp baris, SRT dengan rentang waktu, dan TXT
+  tanpa waktu. Segmen disimpan di database dan dapat diganti seluruhnya lewat API.
+- **Preview audio** aset proyek lewat `GET /projects/{id}/assets/{asset_id}/audio`.
+- **Timeline Editor** di web: ubah posisi dan in point clip, ubah durasi clip audio, potong clip
+  di tengah, hapus clip, serta kunci track. Clip yang bertumpang tindih ditolak.
+- **Render mengikuti timeline**: posisi clip, gap (layar hitam dan hening), trim serta in point
+  audio, dan in point visual dipakai saat render job berikutnya.
+
+**PHASE 7 — YouTube Agent**
+
+- **Koneksi channel** lewat Google OAuth 2.0 resmi (`youtube.upload`, `youtube.readonly`,
+  `yt-analytics.readonly`). State OAuth ditandatangani HMAC dan kedaluwarsa 600 detik.
+- **Token terenkripsi** di backend dengan Fernet (kunci dari `YOUTUBE_TOKEN_KEY` atau client
+  secret). Access token di-refresh otomatis; kredensial tidak pernah dikirim ke frontend.
+- **Multi-channel**: daftar channel, sinkronkan metadata, putuskan channel, dan pilih channel
+  untuk analitik. Tanpa kredensial Google, UI menampilkan status belum dikonfigurasi.
+- **Draft upload** dari render job `completed` yang file output-nya ada: channel, judul,
+  deskripsi, tag, kategori, privasi, dan jadwal opsional. Upload terjadwal wajib `private`.
+- **Upload langsung atau terjadwal** lewat YouTube Data API v3 dengan upload resumable dari worker
+  in-process. Status: `draft`, `scheduled`, `queued`, `uploading`, `uploaded`, `failed`; draft atau
+  upload gagal bisa diedit dan dikembalikan ke draft.
+- **Sinkronisasi analitik harian** channel lewat YouTube Analytics API. Metrik yang tidak tersedia
+  disimpan `null` dan ditampilkan "Tidak tersedia".
+- Detail kontrak dan batasan: [docs/phase-7.md](docs/phase-7.md).
+
+## Prasyarat
+
+| Kebutuhan | Versi yang dipakai di pengembangan |
+| --- | --- |
+| Node.js + npm | Node 24.22.1, npm 11.19.1 (minimal Node 22) |
+| Python | 3.12 |
+| Desktop (Windows 10/11 64-bit) | Rust via rustup, Microsoft C++ Build Tools, WebView2 |
+| Opsional | Docker + Docker Compose, PostgreSQL 17, Redis 7 |
+
+FFmpeg tidak perlu dipasang manual: paket `imageio-ffmpeg` di `backend/requirements.txt`
+menyertakan binary FFmpeg statis. Instalasi FFmpeg sendiri dapat dipakai lewat `FFMPEG_PATH`.
+
+## Mulai cepat
+
+### Windows (PowerShell)
+
+```powershell
+.\scripts\setup.ps1
+.\.venv\Scripts\Activate.ps1
+npm run dev
+```
+
+### Linux / macOS
+
+```bash
+bash scripts/setup.sh
+source .venv/bin/activate
+npm run dev
+```
+
+Lalu buka:
+
+- Web shell: <http://localhost:3000>
+- Dokumentasi API: <http://127.0.0.1:8000/docs>
+- Health: <http://127.0.0.1:8000/api/v1/health>
+
+`npm run dev` menjalankan backend (port 8000) dan web Vite (port 3000) sekaligus. Vite memproksikan
+`/api` ke backend, jadi web memakai base URL relatif `/api/v1`.
+
+### Langkah manual (jika tidak memakai skrip)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate                  # Windows: .venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements-dev.txt
+cp .env.example .env                       # Windows: Copy-Item .env.example .env
+npm install
+python -m alembic -c backend/alembic.ini upgrade head
+npm run dev
+```
+
+## Perintah penting
+
+| Perintah | Fungsi |
+| --- | --- |
+| `npm run dev` | Jalankan backend + web shell |
+| `npm run dev:api` | Jalankan backend saja (`uvicorn --reload`) |
+| `npm run dev:web` | Jalankan web Vite saja |
+| `npm run dev:desktop` | Jalankan desktop Tauri (butuh Rust & prasyarat Tauri) |
+| `npm run build` | Typecheck + build web dan UI desktop |
+| `npm run build:desktop` | Build installer Windows NSIS (butuh Rust) |
+| `npm run typecheck` | Typecheck TypeScript web dan desktop |
+| `npm run db:upgrade` | Terapkan migrasi Alembic |
+| `npm run db:downgrade` | Kembalikan skema ke kosong (hati-hati: menghapus tabel) |
+| `npm run test` | Semua tes backend + JavaScript |
+| `npm run test:python` | Tes backend (pytest) |
+| `npm run test:js` | Tes paket JavaScript (Vitest) |
+| `npm run lint:python` | Ruff untuk `backend` dan `engine` |
+
+Jalankan perintah Python setelah virtual environment diaktifkan.
+
+## Endpoint API
+
+Semua di bawah `/api/v1`:
+
+| Metode | Path | Fungsi |
+| --- | --- | --- |
+| GET | `/health` | Status layanan, database, dan revisi migrasi |
+| GET/POST | `/projects` | Daftar (dengan `q`, `status`) dan buat proyek |
+| POST | `/projects/import` | Impor dokumen ekspor proyek |
+| GET/PATCH/DELETE | `/projects/{id}` | Detail, ubah metadata, hapus proyek |
+| POST | `/projects/{id}/duplicate` | Duplikasi proyek |
+| PUT | `/projects/{id}/config` | Simpan konfigurasi sebagai versi baru |
+| GET | `/projects/{id}/configs` | Riwayat versi konfigurasi |
+| GET | `/projects/{id}/configs/{version}` | Isi satu versi |
+| POST | `/projects/{id}/configs/{version}/restore` | Pulihkan versi sebagai versi baru |
+| GET | `/projects/{id}/export` | Ekspor proyek sebagai JSON |
+| GET | `/projects/{id}/assets` | Daftar aset proyek |
+| POST | `/projects/{id}/scan` | Pindai folder visual/audio (`{"folder","kind"}`) |
+| GET | `/projects/{id}/assets/{asset_id}/thumbnail` | Thumbnail JPEG aset |
+| GET | `/projects/{id}/assets/{asset_id}/audio` | Stream audio aset untuk preview |
+| GET/POST | `/presets` | Daftar dan buat preset |
+| DELETE | `/presets/{id}` | Hapus preset milik pengguna |
+| POST | `/projects/{id}/audio/analyze` | Analisis metadata, loudness, dan waveform aset audio |
+| POST | `/projects/{id}/audio/normalize` | Normalisasi aset audio ke target LUFS |
+| GET/DELETE | `/audio/cache` | Daftar dan kosongkan cache audio |
+| GET/POST | `/projects/{id}/playlists` | Daftar dan buat playlist |
+| PATCH/DELETE | `/projects/{id}/playlists/{playlist_id}` | Ubah atau hapus playlist |
+| GET/POST | `/projects/{id}/playlists/{playlist_id}/tracks` | Daftar dan tambah track playlist |
+| PATCH/DELETE | `/projects/{id}/playlists/{playlist_id}/tracks/{track_id}` | Ubah atau hapus track |
+| GET/POST | `/projects/{id}/visual-assignments` | Daftar dan buat visual assignment |
+| DELETE | `/projects/{id}/visual-assignments/{assignment_id}` | Hapus visual assignment |
+| POST | `/projects/{id}/timeline/plan` | Buat timeline dari playlist (L1–L4) |
+| GET | `/projects/{id}/timeline` | Detail timeline proyek |
+| PATCH | `/projects/{id}/timeline/tracks/{track_id}` | Ubah nama, kunci, atau visibilitas track |
+| PATCH | `/projects/{id}/timeline/clips/{clip_id}` | Ubah posisi, durasi, atau in point clip |
+| POST | `/projects/{id}/timeline/clips/{clip_id}/split` | Potong clip di titik waktu |
+| DELETE | `/projects/{id}/timeline/clips/{clip_id}` | Hapus clip |
+| GET/POST | `/projects/{id}/render-jobs` | Daftar dan buat render job |
+| GET | `/projects/{id}/render-jobs/{job_id}` | Detail render job |
+| POST | `/projects/{id}/render-jobs/{job_id}/cancel` | Batalkan render job |
+| GET | `/projects/{id}/render-jobs/{job_id}/logs` | Log render job |
+| GET/PUT | `/projects/{id}/visual-settings` | Ambil dan simpan pengaturan visual proyek |
+| GET/POST | `/projects/{id}/lyrics` | Daftar dan impor dokumen lirik |
+| GET/PATCH/DELETE | `/projects/{id}/lyrics/{lyrics_id}` | Detail, ubah, atau hapus lirik |
+| PUT | `/projects/{id}/lyrics/{lyrics_id}/segments` | Ganti seluruh segmen lirik |
+| GET | `/youtube/status` | Status konfigurasi OAuth dan jumlah channel |
+| POST | `/youtube/oauth/start` | Mulai OAuth Google; mengembalikan `authorizeUrl` |
+| GET | `/youtube/oauth/callback` | Callback Google; menyimpan channel dan token terenkripsi |
+| GET | `/youtube/channels` | Daftar channel terhubung |
+| POST | `/youtube/channels/{channel_id}/sync` | Sinkronkan metadata channel |
+| DELETE | `/youtube/channels/{channel_id}` | Putuskan channel dan hapus token |
+| GET | `/youtube/channels/{channel_id}/analytics` | Daftar analitik tersimpan |
+| POST | `/youtube/channels/{channel_id}/analytics/sync` | Sinkronkan analitik harian |
+| GET/POST | `/projects/{id}/youtube/uploads` | Daftar dan buat draft upload |
+| PATCH/DELETE | `/projects/{id}/youtube/uploads/{upload_id}` | Edit draft/gagal atau hapus upload |
+| POST | `/projects/{id}/youtube/uploads/{upload_id}/publish` | Antrekan atau jadwalkan upload |
+| POST | `/projects/{id}/youtube/uploads/{upload_id}/cancel` | Batalkan jadwal/antrean ke draft |
+
+Header opsional `X-Organization-Id` memilih organisasi. Tanpa header, API memakai workspace lokal
+yang dibuat otomatis. Lihat [docs/phase-1.md](docs/phase-1.md) sampai
+[docs/phase-7.md](docs/phase-7.md) untuk kontrak lengkap.
+
+## Struktur repositori
+
+```text
+satset-studio/
+├─ apps/
+│  ├─ admin/                 # disediakan untuk Admin Dashboard (FASE 9)
+│  ├─ desktop/               # Tauri 2 shell + frontend React (port dev 1420)
+│  │  └─ src-tauri/          # Rust: Cargo.toml, lib.rs, tauri.conf.json, capabilities, icons
+│  └─ web/                   # Web shell React + Vite + Tailwind (port dev 3000)
+│     └─ src/
+│        ├─ components/projects/   # ProjectEditor, ProjectHistory, ProjectAssets, ProjectPresets
+│        ├─ pages/                 # Dashboard, Projects, Audio, Playlist, Lyrics, Timeline, Render, Visual, YouTube, Settings
+│        ├─ lib/                   # modules, health, projects (query hooks), format, errors
+│        └─ stores/                # ui, settings
+├─ backend/
+│  ├─ app/
+│  │  ├─ api/routes/         # health, projects, presets, assets, audio, playlists, timeline, lyrics, render, visual, youtube
+│  │  ├─ core/               # konfigurasi
+│  │  ├─ db/                 # Base, engine, session
+│  │  ├─ models/             # 27 tabel SQLAlchemy per domain
+│  │  ├─ schemas/            # kontrak Pydantic (health, projects, assets, audio, playlists, timeline, lyrics, render, visual, youtube)
+│  │  ├─ services/           # workspace, projects, presets, assets, audio, playlists, timeline, lyrics, render, visual, youtube + youtube_queue
+│  │  └─ main.py
+│  ├─ migrations/            # Alembic env + versi migrasi
+│  ├─ tests/                 # pytest (health, schema, projects, assets, audio, playlists, timeline, lyrics, render, visual, youtube)
+│  ├─ alembic.ini
+│  ├─ requirements.txt
+│  └─ requirements-dev.txt
+├─ engine/                   # modul Python mesin produksi
+│  ├─ scanner/               # AKTIF (FASE 1): scanner.py, media.py
+│  ├─ audio/                 # AKTIF (FASE 2): probe, loudness, waveform, processing
+│  ├─ visual/                # AKTIF (FASE 5): filter kamera, warna, fade, visualizer
+│  ├─ lyrics/                # AKTIF (FASE 6): parser LRC, SRT, TXT
+│  ├─ youtube/               # AKTIF (FASE 7): state OAuth HMAC
+│  └─ playlist/ timeline/ rendering/ looper/ visualizer/  # modul pendukung fase 3-5
+├─ packages/
+│  ├─ api-client/            # @satset/api-client (health, projects, presets, assets)
+│  ├─ project-schema/        # @satset/project-schema (schemaVersion = 1)
+│  ├─ shared-types/          # @satset/shared-types
+│  ├─ timeline-core/         # disediakan untuk FASE 3/6
+│  └─ ui/                    # @satset/ui (Button, Badge, Card, tema)
+├─ infrastructure/           # docker-compose.yml, Dockerfile backend/web, nginx.conf
+├─ docs/                     # arsitektur, laporan PHASE 0-7, tangkapan layar
+├─ scripts/                  # setup.sh, setup.ps1, generate_icons.py
+├─ tests/                    # disediakan untuk tes integrasi/E2E lintas modul
+├─ data/                     # database SQLite lokal + thumbnails (tidak di-commit)
+├─ package.json              # npm workspaces + skrip root
+└─ tsconfig.base.json
+```
+
+## Pemindai aset dan FFmpeg
+
+- Format visual: MP4, MOV, MKV, WebM, AVI, JPG, JPEG, PNG, WebP, BMP.
+- Format audio: MP3, WAV, FLAC, AAC, M4A, OGG.
+- Gambar divalidasi dan dibuat thumbnail-nya dengan Pillow. Audio/video diperiksa dengan FFmpeg
+  (`ffmpeg -i` untuk metadata, frame video dan waveform audio untuk thumbnail).
+- Bila FFmpeg tidak tersedia, file audio/video ditandai **tidak valid** dengan pesan yang jelas.
+- Pemindaian berjalan di backend, membaca folder di komputer tempat backend berjalan. File asli
+  tidak diubah atau dipindahkan. Thumbnail disimpan di `data/thumbnails/` (dapat diubah lewat
+  `THUMBNAIL_DIR`).
+- Batas default 2.000 file media per pemindaian (`ASSET_SCAN_MAX_FILES`). File tersembunyi dan
+  symlink dilewati.
+
+## Desktop (Tauri 2)
+
+Desktop shell berada di `apps/desktop`. Frontend React-nya dapat dibangun di lingkungan ini
+(`npm run build:desktop-ui`). Untuk menjalankan jendela native di Windows 10/11:
+
+1. Pasang [Rust](https://rustup.rs/) dan **Visual Studio C++ Build Tools** (Desktop development with
+   C++). WebView2 sudah tersedia di Windows 10/11 yang diperbarui.
+2. Jalankan backend di komputer yang sama: `npm run dev:api`.
+3. Aktifkan venv lalu jalankan `npm run dev:desktop`.
+4. Untuk installer: `npm run build:desktop` (target NSIS di `apps/desktop/src-tauri/target/release/bundle/nsis/`).
+
+Yang dilakukan shell desktop saat ini:
+
+- Memeriksa `GET {VITE_DESKTOP_API_BASE_URL}/health` (default `http://127.0.0.1:8000/api/v1`).
+- Memanggil perintah Rust `pick_folder` yang membuka dialog folder bawaan sistem dan hanya
+  mengembalikan path. Tidak ada file yang dibaca atau diubah dari jendela desktop.
+- Pemindaian aset dijalankan oleh backend lewat Project Manager di web. Pengiriman path folder dari
+  dialog desktop ke backend dijadwalkan bersama integrasi hybrid (FASE 8).
+
+**Belum diverifikasi:** kompilasi Rust/Tauri dan dialog native tidak dapat dijalankan di lingkungan
+pengembangan Linux ini karena Rust, Cargo, dan pustaka webkit2gtk tidak tersedia. Lihat
+[docs/phase-1.md](docs/phase-1.md) bagian 8.
+
+## Docker Compose (PostgreSQL + Redis + backend + web)
+
+```bash
+docker compose -f infrastructure/docker-compose.yml up --build
+```
+
+- Web: <http://localhost:3000> (nginx, memproksikan `/api/` ke backend)
+- API: <http://127.0.0.1:8000/docs>
+- PostgreSQL: `localhost:5432`, database/user default `satset` / `satset`, password default
+  `satset_local_dev` (**hanya untuk pengembangan lokal**; ganti lewat variabel lingkungan
+  `POSTGRES_PASSWORD`).
+- Redis disiapkan tetapi belum dipakai.
+- Backend menjalankan `alembic upgrade head` otomatis saat container mulai. Image backend menyalin
+  `backend/` dan `engine/`; thumbnail disimpan di volume `backenddata` (`/app/data/thumbnails`).
+- Semua port hanya di-bind ke `127.0.0.1`.
+
+Docker tidak tersedia di lingkungan pengembangan ini, jadi Compose belum dijalankan. Migrasi sudah
+diuji terhadap SQLite; SQL offline PostgreSQL dihasilkan pada PHASE 0 dan skema tidak berubah sejak
+PHASE 0.
+
+## Konfigurasi
+
+Semua variabel dijelaskan di `.env.example`.
+
+| Variabel | Dipakai oleh | Keterangan |
+| --- | --- | --- |
+| `DATABASE_URL` | Backend | Default SQLite `sqlite:///./data/satset.db`; PostgreSQL: `postgresql+psycopg://user:pass@host:5432/db` |
+| `CORS_ORIGINS` | Backend | Daftar origin dipisahkan koma |
+| `THUMBNAIL_DIR` | Backend | Folder thumbnail aset; default `<root>/data/thumbnails` |
+| `FFMPEG_PATH` | Backend | Path FFmpeg; kosong = binary dari `imageio-ffmpeg` |
+| `ASSET_SCAN_MAX_FILES` | Backend | Batas file media per pemindaian; default 2000 |
+| `GOOGLE_OAUTH_CLIENT_ID` | Backend | Client ID OAuth 2.0 Google untuk YouTube Agent |
+| `GOOGLE_OAUTH_CLIENT_SECRET` | Backend | Client secret OAuth 2.0 Google |
+| `GOOGLE_OAUTH_REDIRECT_URI` | Backend | Default `http://127.0.0.1:8000/api/v1/youtube/oauth/callback`; samakan di Google Cloud |
+| `YOUTUBE_TOKEN_KEY` | Backend | Kunci enkripsi token YouTube; kosong = turunkan dari client secret |
+| `YOUTUBE_POLL_SECONDS` | Backend | Interval polling worker upload YouTube; default `5` |
+| `VITE_API_BASE_URL` | Web | Kosong = `/api/v1` (lewat proxy). Isi URL lengkap untuk build produksi tanpa proxy |
+| `VITE_DESKTOP_API_BASE_URL` | Desktop | Default `http://127.0.0.1:8000/api/v1` |
+
+PHASE 0–6 berjalan tanpa API key. YouTube Agent (PHASE 7) membutuhkan kredensial Google OAuth
+(`GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`) dan redirect URI yang terdaftar di
+Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langkah lengkap ada di
+[docs/phase-7.md](docs/phase-7.md).
+
+## Keamanan dan batasan
+
+- **Belum ada autentikasi, otorisasi, atau lisensi.** Header `X-Organization-Id` memisahkan data
+  antarorganisasi di query, tetapi bukan batas keamanan. Jangan buka port 8000 ke internet.
+- Rahasia tidak boleh masuk ke repo. `.env` diabaikan Git.
+- Pemindai membaca folder yang path-nya dikirim ke backend. Jalankan backend hanya di komputer
+  tepercaya dan jangan ekspos endpoint scan ke jaringan publik.
+- Auto-save belum menangani dua tab yang menyunting proyek sama secara bersamaan (simpan terakhir
+  menang).
+- Semua tombol produksi palsu sengaja tidak dibuat. Modul yang belum aktif hanya menampilkan ruang
+  lingkup dan status.
+- Render Queue memakai worker in-process. Jalankan satu proses backend untuk antrean render.
+- Visual Studio belum mendukung masking objek, overlay logo, greenscreen, atau efek partikel.
+  Looper mengulang seluruh visual video, belum mengedit objek atau mask.
+- Lirik belum dibakar ke video: binary FFmpeg dari `imageio-ffmpeg` tidak menyertakan filter
+  `subtitles`, `ass`, maupun `drawtext`. PHASE 6 menyediakan impor, editor segmen, dan preview
+  karaoke; komposisi lirik ke video menyusul.
+- Timeline Editor memakai input angka, belum drag and drop, zoom, atau undo/redo. Track terkunci
+  menolak perubahan clip.
+- Untuk clip visual, durasi segmen mengikuti clip audio; posisi dan in point visual tetap dipakai.
+  Durasi clip visual belum memendekkan segmen render.
+- YouTube Agent belum diuji terhadap Google sungguhan karena tidak ada kredensial OAuth di
+  lingkungan pengembangan; alur OAuth, upload, dan analitik diuji dengan mock. Token disimpan
+  terenkripsi di database, tetapi belum ada endpoint thumbnail atau playlist YouTube dan belum ada
+  penghapusan video dari YouTube.
+- Worker upload YouTube berjalan in-process; jalankan satu proses backend. Upload yang macet di
+  status `uploading` saat proses mati belum dipulihkan otomatis. Analitik baru level channel harian.
+- Desktop native, Docker Compose, dan PostgreSQL live belum diuji di lingkungan pengembangan ini.
+
+## Pengujian
+
+```bash
+source .venv/bin/activate
+npm run test
+npm run lint:python
+npm run typecheck
+npm run build
+```
+
+Hasil terakhir: 62 tes backend lulus, 27 tes JavaScript lulus, Ruff bersih, typecheck dan build
+lulus. Rincian, error yang diperbaiki, dan batasan ada di [docs/phase-7.md](docs/phase-7.md).
+Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).

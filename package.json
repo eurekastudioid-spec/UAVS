@@ -1,0 +1,34 @@
+{
+  "name": "satset-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ULTIMATE AUTO VIDEO STUDIO - desktop + web video production automation",
+  "workspaces": [
+    "apps/web",
+    "apps/desktop",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:api": "python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload",
+    "dev:web": "npm run dev -w @satset/web",
+    "dev:desktop": "npm run tauri -w @satset/desktop -- dev",
+    "build": "npm run build:web && npm run build:desktop-ui",
+    "build:web": "npm run build -w @satset/web",
+    "build:desktop-ui": "npm run build:ui -w @satset/desktop",
+    "build:desktop": "npm run tauri -w @satset/desktop -- build",
+    "typecheck": "npm run typecheck -w @satset/web && npm run typecheck -w @satset/desktop",
+    "db:upgrade": "python -m alembic -c backend/alembic.ini upgrade head",
+    "db:downgrade": "python -m alembic -c backend/alembic.ini downgrade base",
+    "test": "npm run test:python && npm run test:js",
+    "test:python": "python -m pytest backend/tests -q",
+    "test:js": "npm run test -w @satset/shared-types && npm run test -w @satset/project-schema && npm run test -w @satset/api-client",
+    "lint:python": "python -m ruff check backend engine"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
