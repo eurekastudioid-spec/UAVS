@@ -176,6 +176,77 @@ export interface AssetScanResponse {
   assets: AssetResponse[];
 }
 
+/* ------------------------ Auth and licenses (PHASE 9) ---------------------- */
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  displayName: string;
+  isActive: boolean;
+  isSuperadmin: boolean;
+  createdAt: string;
+}
+
+export interface AuthOrganization {
+  id: string;
+  name: string;
+  slug: string;
+  plan: string;
+  role: string;
+}
+
+export interface LicenseUsage {
+  projects: number;
+  devices: number;
+  rendersThisMonth: number;
+}
+
+export interface LicenseSummary {
+  plan: string;
+  planLabel: string;
+  status: string;
+  valid: boolean;
+  isLocal: boolean;
+  licenseId: string | null;
+  trialEndsAt: string | null;
+  expiresAt: string | null;
+  offlineGraceHours: number;
+  maxDevices: number | null;
+  maxProjects: number | null;
+  maxRendersPerMonth: number | null;
+  features: Record<string, unknown>;
+  usage: LicenseUsage;
+}
+
+export interface AuthResponse {
+  token: string;
+  tokenType: string;
+  expiresInSeconds: number;
+  user: AuthUser;
+  organization: AuthOrganization;
+  organizations: AuthOrganization[];
+  license: LicenseSummary;
+}
+
+export interface AuthMeResponse {
+  user: AuthUser;
+  organization: AuthOrganization;
+  organizations: AuthOrganization[];
+  license: LicenseSummary;
+}
+
+export interface AuthRegisterInput {
+  email: string;
+  password: string;
+  displayName: string;
+  organizationName: string;
+}
+
+export interface AuthLoginInput {
+  email: string;
+  password: string;
+}
+
 /** Remove trailing slashes. Empty input falls back to the relative default. */
 export function normalizeBaseUrl(baseUrl: string | undefined): string {
   const trimmed = (baseUrl ?? "").trim();
@@ -552,10 +623,125 @@ function extractErrorDetail(body: unknown): string {
   return "";
 }
 
+function parseAuthUser(value: unknown): AuthUser {
+  if (!isRecord(value)) {
+    throw invalidResponse("pengguna");
+  }
+  const { id, email, displayName, isActive, isSuperadmin, createdAt } = value;
+  if (
+    typeof id !== "string" ||
+    typeof email !== "string" ||
+    typeof displayName !== "string" ||
+    typeof isActive !== "boolean" ||
+    typeof isSuperadmin !== "boolean" ||
+    typeof createdAt !== "string"
+  ) {
+    throw invalidResponse("pengguna");
+  }
+  return { id, email, displayName, isActive, isSuperadmin, createdAt };
+}
+
+function parseAuthOrganization(value: unknown): AuthOrganization {
+  if (!isRecord(value)) {
+    throw invalidResponse("organisasi");
+  }
+  const { id, name, slug, plan, role } = value;
+  if (
+    typeof id !== "string" ||
+    typeof name !== "string" ||
+    typeof slug !== "string" ||
+    typeof plan !== "string" ||
+    typeof role !== "string"
+  ) {
+    throw invalidResponse("organisasi");
+  }
+  return { id, name, slug, plan, role };
+}
+
+function parseLicenseSummary(value: unknown): LicenseSummary {
+  if (!isRecord(value) || !isRecord(value.usage)) {
+    throw invalidResponse("lisensi");
+  }
+  const { plan, planLabel, status, valid, isLocal, licenseId, trialEndsAt, expiresAt } = value;
+  const { offlineGraceHours, maxDevices, maxProjects, maxRendersPerMonth, features, usage } =
+    value;
+  const { projects, devices, rendersThisMonth } = usage;
+  if (
+    typeof plan !== "string" ||
+    typeof planLabel !== "string" ||
+    typeof status !== "string" ||
+    typeof valid !== "boolean" ||
+    typeof isLocal !== "boolean" ||
+    (licenseId !== null && typeof licenseId !== "string") ||
+    (trialEndsAt !== null && typeof trialEndsAt !== "string") ||
+    (expiresAt !== null && typeof expiresAt !== "string") ||
+    typeof offlineGraceHours !== "number" ||
+    (maxDevices !== null && typeof maxDevices !== "number") ||
+    (maxProjects !== null && typeof maxProjects !== "number") ||
+    (maxRendersPerMonth !== null && typeof maxRendersPerMonth !== "number") ||
+    !isRecord(features) ||
+    typeof projects !== "number" ||
+    typeof devices !== "number" ||
+    typeof rendersThisMonth !== "number"
+  ) {
+    throw invalidResponse("lisensi");
+  }
+  return {
+    plan,
+    planLabel,
+    status,
+    valid,
+    isLocal,
+    licenseId,
+    trialEndsAt,
+    expiresAt,
+    offlineGraceHours,
+    maxDevices,
+    maxProjects,
+    maxRendersPerMonth,
+    features,
+    usage: { projects, devices, rendersThisMonth },
+  };
+}
+
+function parseAuthResponse(value: unknown): AuthResponse {
+  if (!isRecord(value)) {
+    throw invalidResponse("login");
+  }
+  if (typeof value.token !== "string" || typeof value.tokenType !== "string") {
+    throw invalidResponse("login");
+  }
+  if (typeof value.expiresInSeconds !== "number" || !Array.isArray(value.organizations)) {
+    throw invalidResponse("login");
+  }
+  return {
+    token: value.token,
+    tokenType: value.tokenType,
+    expiresInSeconds: value.expiresInSeconds,
+    user: parseAuthUser(value.user),
+    organization: parseAuthOrganization(value.organization),
+    organizations: value.organizations.map(parseAuthOrganization),
+    license: parseLicenseSummary(value.license),
+  };
+}
+
+function parseAuthMe(value: unknown): AuthMeResponse {
+  if (!isRecord(value) || !Array.isArray(value.organizations)) {
+    throw invalidResponse("akun");
+  }
+  return {
+    user: parseAuthUser(value.user),
+    organization: parseAuthOrganization(value.organization),
+    organizations: value.organizations.map(parseAuthOrganization),
+    license: parseLicenseSummary(value.license),
+  };
+}
+
 export class StudioApiClient {
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private accessToken: string | null = null;
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
@@ -565,6 +751,10 @@ export class StudioApiClient {
 
   getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  setAccessToken(token: string | null): void {
+    this.accessToken = token?.trim() || null;
   }
 
   private url(path: string): string {
@@ -591,7 +781,11 @@ export class StudioApiClient {
       const response = await this.fetchImpl(this.url(path), {
         ...init,
         signal: controller.signal,
-        headers: { Accept: "application/json", ...init.headers },
+        headers: {
+          Accept: "application/json",
+          ...(this.accessToken ? { Authorization: `Bearer ${this.accessToken}` } : {}),
+          ...init.headers,
+        },
       });
 
       if (!response.ok) {
@@ -798,6 +992,30 @@ export class StudioApiClient {
         180_000,
       ),
     );
+  }
+
+  /* --------------------------- Auth & licenses --------------------------- */
+
+  async register(input: AuthRegisterInput): Promise<AuthResponse> {
+    return parseAuthResponse(await this.postJson<unknown>("/auth/register", input));
+  }
+
+  async login(input: AuthLoginInput): Promise<AuthResponse> {
+    return parseAuthResponse(await this.postJson<unknown>("/auth/login", input));
+  }
+
+  async getMe(signal?: AbortSignal): Promise<AuthMeResponse> {
+    return parseAuthMe(await this.request<unknown>("/auth/me", { method: "GET", signal }));
+  }
+
+  async getCurrentLicense(signal?: AbortSignal): Promise<LicenseSummary> {
+    const payload = await this.request<unknown>("/licenses/current", { method: "GET", signal });
+    return parseLicenseSummary(payload);
+  }
+
+  async activateLicense(licenseKey: string): Promise<LicenseSummary> {
+    const payload = await this.postJson<unknown>("/licenses/activate", { licenseKey });
+    return parseLicenseSummary(payload);
   }
 
   /** Direct URL for an asset thumbnail. `version` busts the cache after a rescan. */

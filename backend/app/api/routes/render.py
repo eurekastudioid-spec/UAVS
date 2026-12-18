@@ -72,6 +72,12 @@ def create_job(
     settings: AppSettings,
 ) -> RenderJobResponse:
     project = _load_project(db, organization, project_id)
+    from app.services import licenses
+
+    try:
+        licenses.enforce_limit(db, organization, "renders", settings)
+    except licenses.LicenseLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     try:
         job = render_service.create_render_job(db, organization, project, payload, settings)
     except render_service.RenderServiceError as exc:

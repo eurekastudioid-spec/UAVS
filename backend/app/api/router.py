@@ -3,10 +3,13 @@
 from fastapi import APIRouter
 
 from app.api.routes import (
+    admin,
     assets,
     audio,
+    auth,
     devices,
     health,
+    licenses,
     lyrics,
     playlists,
     presets,
@@ -32,3 +35,6 @@ api_router.include_router(timeline.router)
 api_router.include_router(youtube.router)
 api_router.include_router(youtube.project_router)
 api_router.include_router(devices.router)
+api_router.include_router(auth.router)
+api_router.include_router(licenses.router)
+api_router.include_router(admin.router)

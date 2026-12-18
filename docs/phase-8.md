@@ -29,7 +29,7 @@ Status: backend foundation plus outbound desktop connection and render-job dispa
 ## Batasan
 - Desktop agent mengeksekusi perintah render dengan FFmpeg lokal melalui perintah Tauri `run_ffmpeg`, memuat spesifikasi render dari backend, dan melaporkan progres nyata; perintah lain yang belum didukung tetap dilaporkan gagal.
 - Belum ada WebSocket; polling HTTP dipakai.
-- Autentikasi pengguna dan lisensi belum ada (FASE 9).
+- Autentikasi pengguna dan lisensi ditambahkan pada PHASE 9 (lihat `docs/phase-9.md`).
 - Desktop native dan build Tauri belum diuji di lingkungan ini.
 - File output tetap tersimpan di folder temp desktop sampai dibersihkan; backend menyimpan salinan server sebagai sumber hasil.
 - Validasi output butuh FFprobe. Cari lewat `FFPROBE_PATH`, lalu file `ffprobe` di samping `FFMPEG_PATH`, lalu `ffprobe` di `PATH`. Binary `imageio-ffmpeg` hanya berisi FFmpeg; tanpa FFprobe upload akan ditolak dengan HTTP 503.

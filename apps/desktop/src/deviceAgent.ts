@@ -9,24 +9,61 @@ export interface DeviceAgentConfig {
   platform?: string;
 }
 
+export interface DeviceLicenseLease {
+  valid: boolean;
+  plan: string;
+  status: string;
+  expiresAt: string | null;
+  trialEndsAt: string | null;
+  offlineGraceHours: number;
+  offlineValidUntil: string | null;
+  source: "server" | "cache";
+}
+
 export interface DeviceAgentState {
   deviceId: string | null;
   status: "idle" | "registering" | "online" | "error";
   lastError: string | null;
   lastHeartbeatAt: string | null;
+  license: DeviceLicenseLease | null;
+  licenseError: string | null;
 }
 
 type StateListener = (state: DeviceAgentState) => void;
 
 const TOKEN_KEY = "satset.deviceToken";
 const ID_KEY = "satset.deviceId";
+const LICENSE_KEY = "satset.licenseLease";
+
+function loadCachedLease(): DeviceLicenseLease | null {
+  try {
+    const raw = localStorage.getItem(LICENSE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as DeviceLicenseLease;
+    if (!parsed || typeof parsed.valid !== "boolean" || typeof parsed.plan !== "string") {
+      return null;
+    }
+    return { ...parsed, source: "cache" };
+  } catch {
+    return null;
+  }
+}
 const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>);
 
 export class DeviceAgent {
   private readonly config: DeviceAgentConfig;
   private readonly listeners = new Set<StateListener>();
-  private state: DeviceAgentState = { deviceId: null, status: "idle", lastError: null, lastHeartbeatAt: null };
+  private state: DeviceAgentState = {
+    deviceId: null,
+    status: "idle",
+    lastError: null,
+    lastHeartbeatAt: null,
+    license: null,
+    licenseError: null,
+  };
   private token: string | null = null;
   private stopped = false;
   private heartbeatTimer: number | null = null;
@@ -37,6 +74,18 @@ export class DeviceAgent {
     this.config = config;
     this.state.deviceId = localStorage.getItem(ID_KEY);
     this.token = localStorage.getItem(TOKEN_KEY);
+    const cached = loadCachedLease();
+    if (cached) {
+      this.state.license = cached.valid && this.withinGrace(cached) ? cached : null;
+    }
+  }
+
+  private withinGrace(lease: DeviceLicenseLease): boolean {
+    if (!lease.offlineValidUntil) {
+      return false;
+    }
+    const until = new Date(lease.offlineValidUntil).getTime();
+    return Number.isFinite(until) && until > Date.now();
   }
 
   getState(): DeviceAgentState {
@@ -66,7 +115,11 @@ export class DeviceAgent {
     if (this.state.deviceId && this.token) {
       this.setState({ status: "online", lastError: null });
       void this.heartbeat();
-      this.heartbeatTimer = window.setInterval(() => void this.heartbeat(), 15_000);
+      void this.validateLicense();
+      this.heartbeatTimer = window.setInterval(() => {
+        void this.heartbeat();
+        void this.validateLicense();
+      }, 15_000);
       this.pollTimer = window.setInterval(() => void this.pollCommands(), 5_000);
       void this.pollCommands();
     }
@@ -133,6 +186,51 @@ export class DeviceAgent {
       this.setState({
         status: "error",
         lastError: error instanceof Error ? error.message : "Heartbeat gagal.",
+      });
+    }
+  }
+
+  private async validateLicense(): Promise<void> {
+    if (!this.state.deviceId || !this.token || this.stopped) {
+      return;
+    }
+    try {
+      const response = await fetch(
+        `${this.config.baseUrl}/devices/${this.state.deviceId}/license/validate`,
+        {
+          method: "POST",
+          headers: { Accept: "application/json", "X-Device-Token": this.token },
+        },
+      );
+      if (!response.ok) {
+        throw new Error(`Validasi lisensi gagal: HTTP ${response.status}`);
+      }
+      const payload = (await response.json()) as Omit<DeviceLicenseLease, "source">;
+      const lease: DeviceLicenseLease = {
+        valid: Boolean(payload.valid),
+        plan: String(payload.plan ?? "free"),
+        status: String(payload.status ?? "unknown"),
+        expiresAt: payload.expiresAt ?? null,
+        trialEndsAt: payload.trialEndsAt ?? null,
+        offlineGraceHours: Number(payload.offlineGraceHours ?? 0),
+        offlineValidUntil: payload.offlineValidUntil ?? null,
+        source: "server",
+      };
+      localStorage.setItem(LICENSE_KEY, JSON.stringify(lease));
+      this.setState({ license: lease, licenseError: lease.valid ? null : "Lisensi tidak aktif." });
+    } catch (error) {
+      const cached = loadCachedLease();
+      if (cached && cached.valid && this.withinGrace(cached)) {
+        this.setState({
+          license: cached,
+          licenseError: "Server lisensi tidak dapat dihubungi. Masa tenggang offline dipakai.",
+        });
+        return;
+      }
+      this.setState({
+        license: null,
+        licenseError:
+          error instanceof Error ? error.message : "Validasi lisensi gagal.",
       });
     }
   }
@@ -210,6 +308,17 @@ export class DeviceAgent {
     this.runningRenderCommands.add(commandId);
     try {
       if (!this.state.deviceId || !this.token) {
+        return;
+      }
+      if (!this.state.license?.valid) {
+        await this.reportResult(
+          commandId,
+          "failed",
+          0,
+          null,
+          null,
+          this.state.licenseError ?? "Lisensi tidak aktif. Render ditolak.",
+        );
         return;
       }
       if (!IS_TAURI) {

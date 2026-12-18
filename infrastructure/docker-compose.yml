@@ -41,6 +41,10 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-satset}:${POSTGRES_PASSWORD:-satset_local_dev}@db:5432/${POSTGRES_DB:-satset}
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       THUMBNAIL_DIR: /app/data/thumbnails
+      AUTH_REQUIRED: ${AUTH_REQUIRED:-false}
+      AUTH_SECRET: ${AUTH_SECRET:-dev-insecure-auth-secret-change-me}
+      AUTH_TOKEN_TTL_HOURS: ${AUTH_TOKEN_TTL_HOURS:-24}
+      LICENSE_TRIAL_DAYS: ${LICENSE_TRIAL_DAYS:-14}
     volumes:
       - backenddata:/app/data
     depends_on:

@@ -358,3 +358,68 @@ describe("Project Manager methods", () => {
     expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/projects/p-1/configs");
   });
 });
+
+describe("StudioApiClient auth", () => {
+  it("sends the bearer token and parses login and license responses", async () => {
+    const license = {
+      plan: "pro",
+      planLabel: "Pro",
+      status: "trialing",
+      valid: true,
+      isLocal: false,
+      licenseId: "lic-1",
+      trialEndsAt: "2027-01-01T00:00:00Z",
+      expiresAt: null,
+      offlineGraceHours: 72,
+      maxDevices: 3,
+      maxProjects: 50,
+      maxRendersPerMonth: 500,
+      features: { hybridWorker: true },
+      usage: { projects: 1, devices: 0, rendersThisMonth: 0 },
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          token: "tok-123",
+          tokenType: "bearer",
+          expiresInSeconds: 3600,
+          user: {
+            id: "u-1",
+            email: "a@studio.test",
+            displayName: "A",
+            isActive: true,
+            isSuperadmin: false,
+            createdAt: "2026-12-18T00:00:00Z",
+          },
+          organization: {
+            id: "o-1",
+            name: "Studio A",
+            slug: "studio-a",
+            plan: "pro",
+            role: "owner",
+          },
+          organizations: [
+            { id: "o-1", name: "Studio A", slug: "studio-a", plan: "pro", role: "owner" },
+          ],
+          license,
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(license));
+    const client = new StudioApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+
+    const login = await client.login({ email: "a@studio.test", password: "rahasia123" });
+    expect(login.token).toBe("tok-123");
+    expect(login.license.maxDevices).toBe(3);
+
+    client.setAccessToken(login.token);
+    const activated = await client.activateLicense("SATSET-AAAA-BBBB-CCCC-DDDD");
+    expect(activated.plan).toBe("pro");
+    const [url, init] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(url).toBe("/api/v1/licenses/activate");
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer tok-123");
+
+    client.setAccessToken(null);
+  });
+});

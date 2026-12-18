@@ -25,6 +25,7 @@ import {
   cn,
 } from "@satset/ui";
 
+import { AuthPanel } from "../components/AuthPanel";
 import { describeApiError } from "../lib/errors";
 import { useHealthQuery, HEALTH_QUERY_KEY } from "../lib/health";
 import { dialectLabel } from "../lib/format";
@@ -97,6 +98,8 @@ export function SettingsPage() {
           browser ini dan langsung dipakai untuk semua permintaan berikutnya.
         </p>
       </div>
+
+      <AuthPanel />
 
       <div className="grid gap-5 xl:grid-cols-[1.35fr_0.9fr]">
         <Card>
@@ -293,8 +296,9 @@ export function SettingsPage() {
               <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-400/20 bg-amber-400/[0.06] p-3.5">
                 <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden />
                 <p className="text-xs leading-relaxed text-studio-300">
-                  Backend belum memiliki autentikasi. Jangan buka port backend ke internet sampai
-                  sistem akun, perangkat, dan lisensi selesai dibangun (FASE 9).
+                  Autentikasi dan lisensi tersedia. Untuk deployment publik, isi AUTH_SECRET dan
+                  AUTH_REQUIRED=true di backend. Tanpa AUTH_REQUIRED=true, workspace lokal tanpa
+                  login tetap dipakai untuk pengembangan.
                 </p>
               </div>
             </CardContent>

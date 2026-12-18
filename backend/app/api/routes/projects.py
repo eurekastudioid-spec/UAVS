@@ -24,6 +24,7 @@ from app.schemas.projects import (
     ProjectSummary,
     ProjectUpdate,
 )
+from app.services import licenses
 from app.services import projects as service
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -41,6 +42,13 @@ def _load_project(db: Session, organization: Organization, project_id: str):
         return service.get_project(db, organization, project_id)
     except service.ProjectNotFoundError as exc:
         raise _not_found() from exc
+
+
+def _enforce_project_limit(db: Session, organization: Organization, settings: Settings) -> None:
+    try:
+        licenses.enforce_limit(db, organization, "projects", settings)
+    except licenses.LicenseLimitError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @router.get("", response_model=ProjectListResponse, summary="Daftar proyek")
@@ -62,8 +70,12 @@ def list_projects(
     summary="Buat proyek baru",
 )
 def create_project(
-    payload: ProjectCreate, db: DbSession, organization: CurrentOrganization
+    payload: ProjectCreate,
+    db: DbSession,
+    organization: CurrentOrganization,
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ProjectDetail:
+    _enforce_project_limit(db, organization, settings)
     project = service.create_project(db, organization, payload)
     return service.project_detail(db, project)
 
@@ -75,8 +87,12 @@ def create_project(
     summary="Impor proyek dari dokumen ekspor",
 )
 def import_project(
-    payload: ProjectImportRequest, db: DbSession, organization: CurrentOrganization
+    payload: ProjectImportRequest,
+    db: DbSession,
+    organization: CurrentOrganization,
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ProjectDetail:
+    _enforce_project_limit(db, organization, settings)
     project, _renamed = service.import_project(db, organization, payload)
     return service.project_detail(db, project)
 
@@ -123,9 +139,13 @@ def delete_project(
     summary="Duplikasi proyek",
 )
 def duplicate_project(
-    project_id: str, db: DbSession, organization: CurrentOrganization
+    project_id: str,
+    db: DbSession,
+    organization: CurrentOrganization,
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> ProjectDetail:
     project = _load_project(db, organization, project_id)
+    _enforce_project_limit(db, organization, settings)
     copy = service.duplicate_project(db, organization, project)
     return service.project_detail(db, copy)
 

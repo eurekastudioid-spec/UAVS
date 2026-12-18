@@ -3,11 +3,11 @@
 Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja dengan file lokal,
 **web app** untuk manajemen, dan **backend API** sebagai jembatan keduanya.
 
-> **Status saat ini: PHASE 7 selesai (YouTube Agent).**
+> **Status saat ini: PHASE 9 selesai (Lisensi, Autentikasi, Admin, Deployment).**
 > Audio Engine, Playlist Manager, Timeline Planner L1–L4, Render Queue, visual efek, editor
-> lirik dan timeline, serta YouTube Agent sudah aktif. Modul berikutnya (Hybrid Worker, Lisensi,
-> rilis) dijadwalkan pada FASE 8–10. Lihat [docs/phase-7.md](docs/phase-7.md) untuk rincian fase
-> terakhir.
+> lirik dan timeline, YouTube Agent, Hybrid Worker, serta sistem akun dan lisensi sudah aktif.
+> Rilis akhir (integrasi penuh dan optimasi) dijadwalkan pada FASE 10. Lihat
+> [docs/phase-9.md](docs/phase-9.md) untuk rincian fase terakhir.
 
 ![Project Manager](docs/screenshots/project-manager-1440.png)
 
@@ -104,6 +104,28 @@ Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja
 - **Sinkronisasi analitik harian** channel lewat YouTube Analytics API. Metrik yang tidak tersedia
   disimpan `null` dan ditampilkan "Tidak tersedia".
 - Detail kontrak dan batasan: [docs/phase-7.md](docs/phase-7.md).
+
+**PHASE 8 — Hybrid Worker**
+
+- Perangkat desktop terdaftar dengan token sendiri, heartbeat, dan polling perintah lewat koneksi
+  keluar (tanpa membuka port di komputer pengguna).
+- Render job dapat dikirim ke perangkat (`deviceId`); desktop merender dengan FFmpeg lokal,
+  melaporkan progres, mengunggah hasil secara streaming, dan backend memvalidasi hasil dengan
+  FFprobe. Sisa file `.part` dibersihkan saat server mulai.
+- Detail: [docs/phase-8.md](docs/phase-8.md).
+
+**PHASE 9 — Autentikasi, Lisensi, Admin**
+
+- Akun pengguna (register, login, token Bearer), isolasi data antarorganisasi berdasarkan
+  membership, dan panel **Akun dan lisensi** di halaman Settings web.
+- Paket komersial Free, Personal, Pro, Agency, Enterprise dengan batas perangkat, proyek, dan
+  render per bulan; trial 14 hari untuk organisasi baru; kunci lisensi `SATSET-...` hanya disimpan
+  sebagai hash HMAC di database.
+- Validasi lisensi perangkat dengan masa tenggang offline 72 jam; desktop menolak render bila
+  lisensi tidak aktif dan masa tenggang habis.
+- CLI superadmin (`python -m app.cli create-admin`), API `/api/v1/admin/*`, dan Admin Dashboard di
+  `apps/admin` (`npm run dev:admin`) untuk organisasi, lisensi, pengguna, perangkat, dan audit log.
+- Detail, batasan, dan langkah deployment: [docs/phase-9.md](docs/phase-9.md).
 
 ## Prasyarat
 
@@ -360,7 +382,13 @@ Semua variabel dijelaskan di `.env.example`.
 | `GOOGLE_OAUTH_REDIRECT_URI` | Backend | Default `http://127.0.0.1:8000/api/v1/youtube/oauth/callback`; samakan di Google Cloud |
 | `YOUTUBE_TOKEN_KEY` | Backend | Kunci enkripsi token YouTube; kosong = turunkan dari client secret |
 | `YOUTUBE_POLL_SECONDS` | Backend | Interval polling worker upload YouTube; default `5` |
+| `AUTH_SECRET` | Backend | Kunci tanda tangan token login dan hash kunci lisensi; wajib diganti untuk publik |
+| `AUTH_REQUIRED` | Backend | `true` = semua endpoint data wajib Bearer token; default `false` (workspace lokal) |
+| `AUTH_TOKEN_TTL_HOURS` | Backend | Umur token login (jam); default `24` |
+| `LICENSE_SECRET` | Backend | Kunci hash kunci lisensi; kosong = pakai `AUTH_SECRET` |
+| `LICENSE_TRIAL_DAYS` | Backend | Lama trial organisasi baru (hari); default `14` |
 | `VITE_API_BASE_URL` | Web | Kosong = `/api/v1` (lewat proxy). Isi URL lengkap untuk build produksi tanpa proxy |
+| `VITE_ADMIN_API_BASE_URL` | Admin | Kosong = `/api/v1` (lewat proxy Vite). Isi URL lengkap untuk deploy terpisah |
 | `VITE_DESKTOP_API_BASE_URL` | Desktop | Default `http://127.0.0.1:8000/api/v1` |
 
 PHASE 0–6 berjalan tanpa API key. YouTube Agent (PHASE 7) membutuhkan kredensial Google OAuth
@@ -370,8 +398,12 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
 
 ## Keamanan dan batasan
 
-- **Belum ada autentikasi, otorisasi, atau lisensi.** Header `X-Organization-Id` memisahkan data
-  antarorganisasi di query, tetapi bukan batas keamanan. Jangan buka port 8000 ke internet.
+- **Autentikasi tersedia, tetapi default pengembangan tidak mewajibkannya.** Untuk deployment
+  publik isi `AUTH_SECRET` acak dan `AUTH_REQUIRED=true`, lalu pasang HTTPS di reverse proxy.
+  Dengan `AUTH_REQUIRED=false`, workspace lokal dan header `X-Organization-Id` tetap terbuka;
+  jangan buka port 8000 ke internet dalam mode itu.
+- Kunci lisensi asli hanya ditampilkan sekali oleh admin; database menyimpan hash HMAC-nya.
+  Tidak ada master license key di frontend. CLI `python -m app.cli create-admin` membuat superadmin.
 - Rahasia tidak boleh masuk ke repo. `.env` diabaikan Git.
 - Pemindai membaca folder yang path-nya dikirim ke backend. Jalankan backend hanya di komputer
   tepercaya dan jangan ekspos endpoint scan ke jaringan publik.
@@ -396,6 +428,9 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
 - Worker upload YouTube berjalan in-process; jalankan satu proses backend. Upload yang macet di
   status `uploading` saat proses mati belum dipulihkan otomatis. Analitik baru level channel harian.
 - Desktop native, Docker Compose, dan PostgreSQL live belum diuji di lingkungan pengembangan ini.
+- Admin Dashboard (`apps/admin`) berjalan terpisah dari Docker Compose web; lihat
+  [docs/phase-9.md](docs/phase-9.md). Belum ada refresh token, lupa kata sandi, verifikasi email,
+  atau integrasi pembayaran otomatis.
 
 ## Pengujian
 
@@ -407,6 +442,7 @@ npm run typecheck
 npm run build
 ```
 
-Hasil terakhir: 62 tes backend lulus, 27 tes JavaScript lulus, Ruff bersih, typecheck dan build
-lulus. Rincian, error yang diperbaiki, dan batasan ada di [docs/phase-7.md](docs/phase-7.md).
-Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).
+Hasil terakhir (PHASE 9): 78 tes backend lulus, 28 tes JavaScript lulus, Ruff bersih, typecheck
+lulus, build web/admin/desktop UI lulus, dan CLI `create-admin` diuji terhadap database bermigrasi.
+Rincian dan batasan ada di [docs/phase-9.md](docs/phase-9.md). Dokumen arsitektur ada di
+[docs/architecture.md](docs/architecture.md).

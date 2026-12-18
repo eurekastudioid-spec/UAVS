@@ -22,6 +22,10 @@ async def lifespan(app: FastAPI):
     removed = render.cleanup_stale_upload_parts(settings)
     if removed:
         logging.getLogger(__name__).info("Removed %d leftover upload part files.", removed)
+    if settings.auth_required and settings.auth_secret == "dev-insecure-auth-secret-change-me":
+        logging.getLogger(__name__).warning(
+            "AUTH_REQUIRED=true but AUTH_SECRET is still the development default. Set AUTH_SECRET."
+        )
     render_queue.start_worker()
     youtube_queue.start_worker()
     yield
@@ -29,7 +33,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    description="Backend API untuk produksi video otomatis. PHASE 7: YouTube Agent.",
+    description="Backend API untuk produksi video otomatis. PHASE 9: Auth, Lisensi, Admin.",
     version=settings.app_version,
     docs_url="/docs",
     redoc_url=None,

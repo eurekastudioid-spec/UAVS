@@ -7,7 +7,12 @@ import { useSettingsStore } from "../stores/settings";
 /** One API client per base URL. All project queries use it so Settings changes apply everywhere. */
 export function useStudioApi(): StudioApiClient {
   const apiBaseUrl = useSettingsStore((state) => state.apiBaseUrl);
-  return useMemo(() => new StudioApiClient({ baseUrl: apiBaseUrl }), [apiBaseUrl]);
+  const authToken = useSettingsStore((state) => state.authToken);
+  return useMemo(() => {
+    const client = new StudioApiClient({ baseUrl: apiBaseUrl });
+    client.setAccessToken(authToken);
+    return client;
+  }, [apiBaseUrl, authToken]);
 }
 
 export const projectKeys = {

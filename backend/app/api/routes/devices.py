@@ -15,6 +15,7 @@ from app.core.config import Settings, get_settings
 from app.models.identity import Device, DeviceCommand
 from app.models.projects import Asset, Project
 from app.models.render import RenderJob
+from app.schemas.auth import DeviceLicenseResponse
 from app.schemas.devices import (
     DeviceCommandCreateRequest,
     DeviceCommandResponse,
@@ -26,6 +27,7 @@ from app.schemas.devices import (
 )
 from app.services import audio as audio_service
 from app.services import devices as device_service
+from app.services import licenses
 from app.services import render as render_service
 
 router = APIRouter(prefix="/devices", tags=["devices"])
@@ -85,11 +87,31 @@ def register_device(
     payload: DeviceRegisterRequest,
     db: Session = Depends(get_db),
     organization = Depends(get_current_organization),
+    settings: Settings = Depends(get_settings),
 ) -> DeviceRegisterResponse:
+    try:
+        licenses.enforce_limit(
+            db,
+            organization,
+            "devices",
+            settings,
+            exclude_device_fingerprint=payload.fingerprint,
+        )
+    except licenses.LicenseLimitError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     try:
         device, token = device_service.register_device(db, organization.id, payload)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    licenses.record_audit(
+        db,
+        action="device.registered",
+        organization_id=organization.id,
+        entity_type="device",
+        entity_id=device.id,
+        details={"name": device.name, "platform": device.platform},
+    )
+    db.commit()
     return DeviceRegisterResponse(device=_device_to_response(device), deviceToken=token)
 
 
@@ -123,6 +145,36 @@ def revoke_device(
     if device is None:
         raise HTTPException(status_code=404, detail="Perangkat tidak ditemukan.")
     return None
+
+
+@router.post("/{device_id}/license/validate", response_model=DeviceLicenseResponse)
+def validate_device_license(
+    device_id: str,
+    db: Session = Depends(get_db),
+    x_device_token: str | None = Header(default=None, alias="X-Device-Token"),
+    settings: Settings = Depends(get_settings),
+) -> DeviceLicenseResponse:
+    device = _authenticate(db, device_id, x_device_token)
+    from app.models.identity import Organization
+
+    organization = db.get(Organization, device.organization_id)
+    if organization is None:
+        raise HTTPException(status_code=404, detail="Organisasi tidak ditemukan.")
+    summary = licenses.license_summary(db, organization, settings)
+    from datetime import UTC, datetime, timedelta
+
+    now = datetime.now(UTC)
+    grace = int(summary["offlineGraceHours"])
+    return DeviceLicenseResponse(
+        valid=bool(summary["valid"]),
+        plan=str(summary["plan"]),
+        status=str(summary["status"]),
+        expiresAt=summary["expiresAt"],
+        trialEndsAt=summary["trialEndsAt"],
+        offlineGraceHours=grace,
+        offlineValidUntil=now + timedelta(hours=grace) if summary["valid"] else None,
+        features=summary["features"],
+    )
 
 
 @router.post("/{device_id}/heartbeat", response_model=DeviceResponse)

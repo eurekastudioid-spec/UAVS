@@ -8,22 +8,26 @@ export const DEFAULT_WEB_API_BASE_URL = envBaseUrl || "/api/v1";
 
 interface SettingsState {
   apiBaseUrl: string;
+  authToken: string | null;
   setApiBaseUrl: (url: string) => void;
   resetApiBaseUrl: () => void;
+  setAuthToken: (token: string | null) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set) => ({
       apiBaseUrl: DEFAULT_WEB_API_BASE_URL,
+      authToken: null,
       setApiBaseUrl: (url) => set({ apiBaseUrl: url.trim().replace(/\/+$/, "") }),
       resetApiBaseUrl: () => set({ apiBaseUrl: DEFAULT_WEB_API_BASE_URL }),
+      setAuthToken: (token) => set({ authToken: token?.trim() || null }),
     }),
     {
       name: "satset-studio-settings",
       version: 1,
       storage: createJSONStorage(() => localStorage),
-      partialize: (state) => ({ apiBaseUrl: state.apiBaseUrl }),
+      partialize: (state) => ({ apiBaseUrl: state.apiBaseUrl, authToken: state.authToken }),
     },
   ),
 );

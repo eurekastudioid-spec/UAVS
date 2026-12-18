@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     youtube_token_key: str | None = None
     youtube_poll_seconds: float = 5.0
     youtube_upload_timeout_seconds: float = 300.0
+    auth_secret: str = "dev-insecure-auth-secret-change-me"
+    auth_token_ttl_hours: int = 24
+    auth_required: bool = False
+    license_secret: str | None = None
+    license_trial_days: int = 14
 
 
     @property

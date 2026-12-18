@@ -73,6 +73,8 @@ export default function App() {
     status: "idle",
     lastError: null,
     lastHeartbeatAt: null,
+    license: null,
+    licenseError: null,
   });
 
   const { data: health, error, isFetching, isPending, refetch } = healthQuery;
@@ -346,7 +348,18 @@ export default function App() {
                 ok={false}
                 label="Koneksi hybrid aman ke web (FASE 8, belum membuka port apa pun)"
               />
-              <DesktopCheck ok={false} label="Aktivasi perangkat dan lisensi (FASE 9)" />
+              <DesktopCheck
+                ok={Boolean(agentState.license?.valid)}
+                label={
+                  agentState.license?.valid
+                    ? `Lisensi aktif: paket ${agentState.license.plan} (${agentState.license.status}${
+                        agentState.license.source === "cache" ? ", cache offline" : ""
+                      })`
+                    : `Aktivasi perangkat dan lisensi: ${
+                        agentState.licenseError ?? "belum tervalidasi"
+                      }`
+                }
+              />
             </div>
           </CardContent>
         </Card>
