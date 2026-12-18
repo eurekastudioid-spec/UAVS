@@ -61,6 +61,12 @@ class Settings(BaseSettings):
         return self.app_env
 
     @property
+    def auth_enforced(self) -> bool:
+        """Require Bearer auth in every environment except development and test."""
+        env = self.environment.strip().lower()
+        return self.auth_required or env not in {"development", "test"}
+
+    @property
     def youtube_oauth_configured(self) -> bool:
         return bool(self.google_oauth_client_id and self.google_oauth_client_secret)
 

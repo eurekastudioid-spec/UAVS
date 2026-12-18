@@ -383,11 +383,13 @@ Semua variabel dijelaskan di `.env.example`.
 | `YOUTUBE_TOKEN_KEY` | Backend | Kunci enkripsi token YouTube; kosong = turunkan dari client secret |
 | `YOUTUBE_POLL_SECONDS` | Backend | Interval polling worker upload YouTube; default `5` |
 | `AUTH_SECRET` | Backend | Kunci tanda tangan token login dan hash kunci lisensi; wajib diganti untuk publik |
-| `AUTH_REQUIRED` | Backend | `true` = semua endpoint data wajib Bearer token; default `false` (workspace lokal) |
+| `APP_ENV` | Backend | `development`/`test` = mode pengembangan; nilai lain (misalnya `production`) selalu mewajibkan Bearer token |
+| `AUTH_REQUIRED` | Backend | `true` = semua endpoint data wajib Bearer token; `false` hanya berlaku di `development`/`test` (workspace lokal) |
 | `AUTH_TOKEN_TTL_HOURS` | Backend | Umur token login (jam); default `24` |
 | `LICENSE_SECRET` | Backend | Kunci hash kunci lisensi; kosong = pakai `AUTH_SECRET` |
 | `LICENSE_TRIAL_DAYS` | Backend | Lama trial organisasi baru (hari); default `14` |
 | `VITE_API_BASE_URL` | Web | Kosong = `/api/v1` (lewat proxy). Isi URL lengkap untuk build produksi tanpa proxy |
+| `AUTH_SECRET` | Admin | Wajib di `apps/admin/.env` atau environment; server admin menolak start bila kosong. Harus beda dari secret backend |
 | `VITE_ADMIN_API_BASE_URL` | Admin | Kosong = `/api/v1` (lewat proxy Vite). Isi URL lengkap untuk deploy terpisah |
 | `VITE_DESKTOP_API_BASE_URL` | Desktop | Default `http://127.0.0.1:8000/api/v1` |
 
@@ -398,10 +400,13 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
 
 ## Keamanan dan batasan
 
-- **Autentikasi tersedia, tetapi default pengembangan tidak mewajibkannya.** Untuk deployment
-  publik isi `AUTH_SECRET` acak dan `AUTH_REQUIRED=true`, lalu pasang HTTPS di reverse proxy.
-  Dengan `AUTH_REQUIRED=false`, workspace lokal dan header `X-Organization-Id` tetap terbuka;
-  jangan buka port 8000 ke internet dalam mode itu.
+- **Autentikasi selalu wajib di luar `development`/`test`.** Set `APP_ENV=production` (atau nilai
+  lain selain `development`/`test`) dan isi `AUTH_SECRET` acak, lalu pasang HTTPS di reverse
+  proxy. `AUTH_REQUIRED=false` hanya membuka workspace lokal dan header `X-Organization-Id` pada
+  `APP_ENV=development` atau `test`; jangan buka port 8000 ke internet dalam mode itu.
+- **Admin Dashboard wajib punya `AUTH_SECRET` sendiri.** Isi `AUTH_SECRET` berbeda di
+  `apps/admin/.env` atau environment sebelum `npm run dev:admin`; tanpa itu server admin menolak
+  start.
 - Kunci lisensi asli hanya ditampilkan sekali oleh admin; database menyimpan hash HMAC-nya.
   Tidak ada master license key di frontend. CLI `python -m app.cli create-admin` membuat superadmin.
 - Rahasia tidak boleh masuk ke repo. `.env` diabaikan Git.

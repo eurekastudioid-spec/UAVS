@@ -126,6 +126,24 @@ def test_auth_required_rejects_missing_token_and_isolates_organizations(
     assert other.status_code == 404
 
 
+def test_auth_is_enforced_outside_development_and_test(
+    client: TestClient, test_settings: Settings
+) -> None:
+    test_settings.auth_required = False
+    test_settings.app_env = "development"
+    assert client.get("/api/v1/projects").status_code == 200
+
+    for env in ("production", "staging"):
+        test_settings.app_env = env
+        assert test_settings.auth_enforced is True
+        assert client.get("/api/v1/projects").status_code == 401
+        assert client.get("/api/v1/projects", headers=_auth("bukan-token")).status_code == 401
+
+    test_settings.app_env = "test"
+    assert test_settings.auth_enforced is False
+    assert client.get("/api/v1/projects").status_code == 200
+
+
 def test_admin_license_flow_and_activation(client: TestClient, db_session: Session) -> None:
     owner = _register(client, "owner@studio.test", "Studio Lisensi")
     org_id = owner["organization"]["id"]

@@ -37,7 +37,7 @@ services:
       dockerfile: infrastructure/backend.Dockerfile
     restart: unless-stopped
     environment:
-      APP_ENV: development
+      APP_ENV: ${APP_ENV:-development}
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-satset}:${POSTGRES_PASSWORD:-satset_local_dev}@db:5432/${POSTGRES_DB:-satset}
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
       THUMBNAIL_DIR: /app/data/thumbnails

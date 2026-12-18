@@ -18,9 +18,11 @@ Docker Compose belum dijalankan di lingkungan ini.
   24 jam). Token berisi `sub`, `iat`, `exp`; tidak ada secret di frontend.
 - `Authorization: Bearer <token>` memisahkan data antarorganisasi. `X-Organization-Id` hanya boleh
   menunjuk organisasi tempat pengguna menjadi anggota (selain itu HTTP 403).
-- `AUTH_REQUIRED=false` (default) mempertahankan workspace lokal dan header
-  `X-Organization-Id` untuk pengembangan serta tes lama. Deployment publik wajib memakai
-  `AUTH_REQUIRED=true` dan `AUTH_SECRET` acak.
+- Autentikasi selalu diwajibkan di luar `APP_ENV=development` dan `APP_ENV=test`. Pada
+  `production`, `staging`, atau nilai lain, request tanpa Bearer token ditolak HTTP 401 walaupun
+  `AUTH_REQUIRED=false`. `AUTH_REQUIRED=false` hanya mempertahankan workspace lokal dan header
+  `X-Organization-Id` untuk pengembangan serta tes. Deployment publik tetap wajib memakai
+  `AUTH_SECRET` acak.
 
 ### Paket dan lisensi
 | Paket | Perangkat | Proyek | Render/bulan | Fitur |
@@ -81,14 +83,18 @@ Docker Compose belum dijalankan di lingkungan ini.
   `@satset/api-client`.
 - Admin: aplikasi terpisah di `apps/admin` (React + Vite, port 3001) dengan tab Ringkasan,
   Organisasi, Lisensi, Pengguna, Perangkat, dan Audit log. Semua aksi memanggil endpoint nyata.
-  Jalankan `npm run dev:admin`; build `npm run build:admin`.
+  Admin Dashboard wajib memiliki `AUTH_SECRET` sendiri di `apps/admin/.env` atau environment
+  (berbeda dari backend); server dev/preview menolak start bila kosong. Jalankan
+  `npm run dev:admin`; build `npm run build:admin`.
 
 ### Deployment dan installer
 - Variabel lingkungan baru di `.env.example`: `AUTH_SECRET`, `AUTH_REQUIRED`,
-  `AUTH_TOKEN_TTL_HOURS`, `LICENSE_SECRET`, `LICENSE_TRIAL_DAYS`.
+  `AUTH_TOKEN_TTL_HOURS`, `LICENSE_SECRET`, `LICENSE_TRIAL_DAYS`, dan `AUTH_SECRET` terpisah untuk
+  `apps/admin/.env`.
 - `infrastructure/docker-compose.yml` meneruskan variabel di atas ke container backend.
-- Untuk server publik: isi `AUTH_SECRET` dan `AUTH_REQUIRED=true`, pasang HTTPS di reverse proxy,
-  jangan buka port selain lewat proxy, dan jalankan satu proses backend (worker in-process).
+- Untuk server publik: set `APP_ENV=production` (autentikasi otomatis diwajibkan), isi
+  `AUTH_SECRET` acak, pasang HTTPS di reverse proxy, jangan buka port selain lewat proxy, dan
+  jalankan satu proses backend (worker in-process).
 - Installer desktop tetap dibuat dengan `npm run build:desktop` (target NSIS di
   `apps/desktop/src-tauri/target/release/bundle/nsis/`). Build installer native belum dijalankan di
   lingkungan ini karena tidak ada Rust/GTK/Windows.

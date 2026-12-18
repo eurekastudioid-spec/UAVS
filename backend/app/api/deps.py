@@ -84,7 +84,7 @@ def get_current_organization(
 ) -> Organization:
     token = _bearer_token(authorization)
     if token is None:
-        if settings.auth_required:
+        if settings.auth_enforced:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Autentikasi wajib diisi. Kirim header Authorization: Bearer <token>.",

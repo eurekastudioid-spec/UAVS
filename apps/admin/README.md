@@ -12,7 +12,15 @@ pengelolaan kunci lisensi, status pengguna, perangkat, dan audit log.
    ```
 
 2. Jalankan backend di `http://127.0.0.1:8000`.
-3. Jalankan admin: `npm run dev:admin` (port 3001, proxy `/api` ke backend) atau build dengan
+3. Isi `AUTH_SECRET` khusus Admin Dashboard di `apps/admin/.env` (atau environment shell).
+   Nilainya wajib beda dari `AUTH_SECRET` backend. Server admin menolak start bila kosong.
+
+   ```bash
+   # apps/admin/.env
+   AUTH_SECRET=<nilai acak>
+   ```
+
+4. Jalankan admin: `npm run dev:admin` (port 3001, proxy `/api` ke backend) atau build dengan
    `npm run build:admin`.
 
 Login memakai email dan kata sandi superadmin. Token disimpan di `localStorage` browser. Ganti
