@@ -1,6 +1,24 @@
 //! Tauri shell for the desktop rendering agent.
 
+use futures_util::StreamExt;
+use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
+use tokio::io::AsyncWriteExt;
+use tokio_util::io::ReaderStream;
+
+#[allow(deprecated)]
+fn ensure_crypto_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+#[derive(serde::Serialize)]
+struct UploadResult {
+    status: u16,
+    body: String,
+}
 
 #[tauri::command]
 async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -26,11 +44,84 @@ fn create_dir(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn write_file(path: String, contents: Vec<u8>) -> Result<(), String> {
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+async fn upload_file(
+    url: String,
+    token: String,
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<UploadResult, String> {
+    ensure_crypto_provider();
+    let metadata = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
+    let size = metadata.len();
+    if let Some(limit) = max_bytes {
+        if size > limit {
+            return Err(format!("File melebihi batas {limit} byte."));
+        }
     }
-    std::fs::write(&path, contents).map_err(|e| e.to_string())
+    let file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
+    let body = reqwest::Body::wrap_stream(ReaderStream::new(file));
+    let response = reqwest::Client::new()
+        .post(&url)
+        .header("X-Device-Token", token)
+        .header("Content-Type", "application/octet-stream")
+        .header("Content-Length", size)
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    Ok(UploadResult { status, body })
+}
+
+#[tauri::command]
+async fn download_file(
+    url: String,
+    token: String,
+    path: String,
+    max_bytes: Option<u64>,
+) -> Result<u64, String> {
+    ensure_crypto_provider();
+    let response = reqwest::Client::new()
+        .get(&url)
+        .header("X-Device-Token", token)
+        .send()
+        .await
+        .map_err(|e| format!("Unduhan gagal: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("Unduhan gagal: HTTP {}", status.as_u16()));
+    }
+    if let (Some(limit), Some(length)) = (max_bytes, response.content_length()) {
+        if length > limit {
+            return Err(format!("File melebihi batas {limit} byte."));
+        }
+    }
+    let result: Result<u64, String> = async {
+        if let Some(parent) = std::path::Path::new(&path).parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+        }
+        let mut file = tokio::fs::File::create(&path).await.map_err(|e| e.to_string())?;
+        let mut total: u64 = 0;
+        let mut stream = response.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|e| format!("Unduhan gagal: {e}"))?;
+            total += chunk.len() as u64;
+            if let Some(limit) = max_bytes {
+                if total > limit {
+                    return Err(format!("File melebihi batas {limit} byte."));
+                }
+            }
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        }
+        file.flush().await.map_err(|e| e.to_string())?;
+        Ok(total)
+    }
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+    result
 }
 
 #[tauri::command]
@@ -101,7 +192,7 @@ fn run_ffmpeg(app: tauri::AppHandle, command_id: String, ffmpeg: String, args: V
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-                    .invoke_handler(tauri::generate_handler![pick_folder, create_dir, write_file, run_ffmpeg])
+                    .invoke_handler(tauri::generate_handler![pick_folder, create_dir, upload_file, download_file, run_ffmpeg])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan ULTIMATE AUTO VIDEO STUDIO");
 }

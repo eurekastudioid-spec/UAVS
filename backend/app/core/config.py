@@ -37,7 +37,9 @@ class Settings(BaseSettings):
     thumbnail_dir: Path = DATA_DIR / "thumbnails"
     audio_cache_dir: Path = DATA_DIR / "audio-cache"
     render_output_dir: Path = DATA_DIR / "renders"
+    render_output_max_bytes: int = 2 * 1024 * 1024 * 1024
     ffmpeg_path: str | None = None
+    ffprobe_path: str | None = None
     asset_scan_max_files: int = 2000
     google_oauth_client_id: str | None = None
     google_oauth_client_secret: str | None = None

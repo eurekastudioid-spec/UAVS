@@ -2,7 +2,69 @@
 
 from __future__ import annotations
 
+import os
+import sys
+from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.models.render import RenderJob
+
+
+def _fake_ffprobe(tmp_path: Path) -> Path:
+    if os.name != "posix":
+        pytest.skip("Skrip ffprobe palsu hanya berjalan di POSIX")
+    script = tmp_path / "ffprobe"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "with open(sys.argv[-1], 'rb') as handle:\n"
+        "    head = handle.read(16)\n"
+        "if head.startswith(b'VALID'):\n"
+        "    print(json.dumps({'streams': [{'codec_type': 'video', 'codec_name': 'h264', "
+        "'width': 640, 'height': 360}], 'format': {'duration': '1.500000'}}))\n"
+        "    sys.exit(0)\n"
+        "print('Invalid data found when processing input', file=sys.stderr)\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script
+
+
+def _render_command(
+    client: TestClient, db_session: Session
+) -> tuple[str, str, str, str, str]:
+    registered = client.post(
+        "/api/v1/devices/register",
+        json={"name": "Desktop Agent", "fingerprint": "fp-upload", "platform": "windows"},
+    ).json()
+    device_id = registered["device"]["id"]
+    token = registered["deviceToken"]
+    organization_id = registered["device"]["organizationId"]
+    project = client.post("/api/v1/projects", json={"name": "Proyek Hybrid"}).json()
+    job = RenderJob(
+        organization_id=organization_id,
+        project_id=project["id"],
+        device_id=device_id,
+        mode="L4",
+        status="running",
+        settings={},
+    )
+    db_session.add(job)
+    db_session.commit()
+    db_session.refresh(job)
+    command = client.post(
+        f"/api/v1/devices/{device_id}/commands",
+        json={
+            "commandType": "render",
+            "payload": {"jobId": job.id, "projectId": project["id"], "mode": "L4"},
+        },
+    ).json()
+    return device_id, token, project["id"], job.id, command["id"]
 
 
 def test_device_registration_heartbeat_and_command_queue(client: TestClient) -> None:
@@ -66,3 +128,137 @@ def test_device_registration_heartbeat_and_command_queue(client: TestClient) -> 
     gone = client.get(f"/api/v1/devices/{device_id}")
     assert gone.status_code == 200
     assert gone.json()["status"] == "revoked"
+
+
+def test_command_output_upload_validates_and_rejects_reupload(
+    client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    test_settings.ffprobe_path = str(_fake_ffprobe(tmp_path))
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+    headers = {"X-Device-Token": token, "Content-Type": "application/octet-stream"}
+
+    uploaded = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers=headers,
+        content=b"VALID-VIDEO-BYTES",
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    payload = uploaded.json()
+    target = test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4"
+    assert payload["outputPath"] == str(target)
+    assert payload["size"] == len(b"VALID-VIDEO-BYTES")
+    assert payload["duration"] == 1.5
+    assert payload["videoCodec"] == "h264"
+    assert target.read_bytes() == b"VALID-VIDEO-BYTES"
+    assert not list(target.parent.glob("*.part"))
+    db_session.expire_all()
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None and job.output_path == str(target)
+
+    finished = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/result",
+        headers={"X-Device-Token": token},
+        json={
+            "status": "succeeded",
+            "progress": 100,
+            "result": {"outputPath": str(target)},
+        },
+    )
+    assert finished.status_code == 200, finished.text
+
+    again = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers=headers,
+        content=b"VALID-NEW-BYTES",
+    )
+    assert again.status_code == 409
+    assert target.read_bytes() == b"VALID-VIDEO-BYTES"
+
+
+def test_command_output_upload_rejects_cancelled_job(
+    client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    test_settings.ffprobe_path = str(_fake_ffprobe(tmp_path))
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None
+    job.status = "cancelled"
+    db_session.commit()
+
+    response = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers={"X-Device-Token": token, "Content-Type": "application/octet-stream"},
+        content=b"VALID-VIDEO-BYTES",
+    )
+    assert response.status_code == 409
+    assert not (test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4").exists()
+
+
+def test_command_output_upload_rejects_too_large(
+    client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    test_settings.ffprobe_path = str(_fake_ffprobe(tmp_path))
+    test_settings.render_output_max_bytes = 8
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+
+    response = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers={"X-Device-Token": token, "Content-Type": "application/octet-stream"},
+        content=b"VALID-TOO-LONG",
+    )
+    assert response.status_code == 413
+    target = test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4"
+    assert not target.exists()
+    db_session.expire_all()
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None and job.output_path is None
+
+
+def test_command_output_upload_rejects_invalid_video(
+    client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    test_settings.ffprobe_path = str(_fake_ffprobe(tmp_path))
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+
+    response = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers={"X-Device-Token": token, "Content-Type": "application/octet-stream"},
+        content=b"NOT-A-VIDEO",
+    )
+    assert response.status_code == 422
+    output_dir = test_settings.render_output_dir / project_id / job_id
+    assert not (output_dir / f"{job_id}.mp4").exists()
+    assert not list(output_dir.glob("*.part"))
+    db_session.expire_all()
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None and job.output_path is None
+
+
+def test_command_output_upload_requires_ffprobe(
+    client: TestClient,
+    db_session: Session,
+    test_settings: Settings,
+    tmp_path: Path,
+) -> None:
+    test_settings.ffprobe_path = str(tmp_path / "missing-ffprobe")
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+
+    response = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
+        headers={"X-Device-Token": token, "Content-Type": "application/octet-stream"},
+        content=b"VALID-VIDEO-BYTES",
+    )
+    assert response.status_code == 503
+    assert not (test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4").exists()

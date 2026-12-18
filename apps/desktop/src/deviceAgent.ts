@@ -236,6 +236,7 @@ export class DeviceAgent {
         totalDuration: number;
         outputPath: string;
         projectId: string;
+        maxOutputBytes?: number;
         assets?: Array<{ assetId: string; serverPath: string }>;
       };
       // Download render assets to a local temp folder and rewrite server paths.
@@ -245,14 +246,9 @@ export class DeviceAgent {
       const pathMap = new Map<string, string>();
       for (const asset of spec.assets ?? []) {
         const url = `${this.config.baseUrl}/devices/${this.state.deviceId}/assets/${asset.assetId}/file?projectId=${spec.projectId ?? ""}`;
-        const response = await fetch(url, { headers: { "X-Device-Token": this.token ?? "" } });
-        if (!response.ok) {
-          throw new Error(`Unduhan aset gagal: HTTP ${response.status}`);
-        }
-        const buffer = await response.arrayBuffer();
         const name = asset.serverPath.split(/[\\/]/).pop() || asset.assetId;
         const localPath = `${jobDir}/${asset.assetId}-${name}`;
-        await invoke("write_file", { path: localPath, contents: Array.from(new Uint8Array(buffer)) });
+        await invoke("download_file", { url, token: this.token, path: localPath, maxBytes: null });
         pathMap.set(asset.serverPath, localPath);
       }
       const rewrite = (value: string): string => {
@@ -281,7 +277,33 @@ export class DeviceAgent {
           args: localArgs.slice(1),
           totalDuration: spec.totalDuration,
         });
-        await this.reportResult(commandId, "succeeded", 100, null, { outputPath: localOutput }, null);
+        const upload = await invoke<{ status: number; body: string }>("upload_file", {
+          url: `${this.config.baseUrl}/devices/${this.state.deviceId}/commands/${commandId}/output`,
+          token: this.token,
+          path: localOutput,
+          maxBytes: spec.maxOutputBytes ?? null,
+        });
+        let uploaded: { outputPath?: string; detail?: string; size?: number } = {};
+        try {
+          uploaded = JSON.parse(upload.body || "{}");
+        } catch {
+          uploaded = {};
+        }
+        if (upload.status < 200 || upload.status >= 300) {
+          const detail = uploaded.detail ?? upload.body?.slice(0, 300) ?? "";
+          throw new Error(`Upload output gagal: HTTP ${upload.status}${detail ? `: ${detail}` : ""}`);
+        }
+        if (!uploaded.outputPath) {
+          throw new Error("Upload output gagal: path server tidak dikembalikan.");
+        }
+        await this.reportResult(
+          commandId,
+          "succeeded",
+          100,
+          null,
+          { outputPath: uploaded.outputPath, localOutputPath: localOutput },
+          null,
+        );
       } finally {
         if (unlisten) {
           unlisten();

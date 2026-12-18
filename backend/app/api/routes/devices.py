@@ -1,13 +1,20 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+import os
+import threading
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.api.deps import get_current_organization, get_db
 from app.core.config import Settings, get_settings
 from app.models.identity import Device, DeviceCommand
 from app.models.projects import Asset, Project
+from app.models.render import RenderJob
 from app.schemas.devices import (
     DeviceCommandCreateRequest,
     DeviceCommandResponse,
@@ -19,9 +26,15 @@ from app.schemas.devices import (
 )
 from app.services import audio as audio_service
 from app.services import devices as device_service
+from app.services import render as render_service
 
 router = APIRouter(prefix="/devices", tags=["devices"])
 project_router = APIRouter(prefix="/devices", tags=["devices"])
+
+_TERMINAL_COMMAND_STATUSES = {"succeeded", "failed", "cancelled", "completed"}
+_TERMINAL_JOB_STATUSES = {"completed", "failed", "cancelled"}
+_ACTIVE_UPLOADS: set[str] = set()
+_ACTIVE_UPLOADS_LOCK = threading.Lock()
 
 
 def _device_to_response(device: Device) -> DeviceResponse:
@@ -188,7 +201,7 @@ def get_render_spec(
 def get_device_asset_file(
     device_id: str,
     asset_id: str,
-    project_id: str,
+    project_id: str = Query(..., alias="projectId"),
     db: Session = Depends(get_db),
     x_device_token: str | None = Header(default=None, alias="X-Device-Token"),
 ) -> FileResponse:
@@ -207,6 +220,98 @@ def get_device_asset_file(
         raise HTTPException(status_code=404, detail="File aset tidak tersedia.")
     media_type = "application/octet-stream"
     return FileResponse(path, media_type=media_type)
+
+
+@router.post("/{device_id}/commands/{command_id}/output")
+async def upload_command_output(
+    device_id: str,
+    command_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+    x_device_token: str | None = Header(default=None, alias="X-Device-Token"),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, object]:
+    device = _authenticate(db, device_id, x_device_token)
+    command = db.get(DeviceCommand, command_id)
+    if command is None or command.device_id != device.id or command.command_type != "render":
+        raise HTTPException(status_code=404, detail="Perintah render tidak ditemukan.")
+    payload = command.payload or {}
+    job_id = payload.get("jobId")
+    project_id = payload.get("projectId")
+    if not isinstance(job_id, str) or not isinstance(project_id, str):
+        raise HTTPException(status_code=400, detail="Payload perintah render tidak valid.")
+    project = db.get(Project, project_id)
+    if project is None or project.organization_id != device.organization_id:
+        raise HTTPException(status_code=404, detail="Proyek tidak ditemukan.")
+    job = db.get(RenderJob, job_id)
+    if job is None or job.project_id != project.id or job.device_id != device.id:
+        raise HTTPException(status_code=404, detail="Render job tidak ditemukan.")
+    if command.status in _TERMINAL_COMMAND_STATUSES:
+        raise HTTPException(status_code=409, detail="Perintah sudah selesai; upload ulang ditolak.")
+    if job.status in _TERMINAL_JOB_STATUSES:
+        raise HTTPException(status_code=409, detail="Render job sudah selesai; upload ulang ditolak.")
+    with _ACTIVE_UPLOADS_LOCK:
+        if command.id in _ACTIVE_UPLOADS:
+            raise HTTPException(status_code=409, detail="Upload output untuk perintah ini sedang berjalan.")
+        _ACTIVE_UPLOADS.add(command.id)
+    temp: Path | None = None
+    try:
+        max_bytes = settings.render_output_max_bytes
+        declared_length = request.headers.get("content-length")
+        if declared_length is not None:
+            try:
+                declared = int(declared_length)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Header Content-Length tidak valid.") from exc
+            if declared > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File output melebihi batas {max_bytes} byte.",
+                )
+        output_dir = settings.render_output_dir / project.id / job_id
+        output_dir.mkdir(parents=True, exist_ok=True)
+        target = output_dir / f"{job_id}.mp4"
+        temp = output_dir / f"{job_id}.{uuid.uuid4().hex}.part"
+        total = 0
+        with temp.open("wb") as handle:
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File output melebihi batas {max_bytes} byte.",
+                    )
+                handle.write(chunk)
+        if total == 0:
+            raise HTTPException(status_code=400, detail="File output kosong.")
+        try:
+            info = await run_in_threadpool(render_service.validate_render_output, temp, settings)
+        except render_service.FFprobeNotFoundError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except render_service.RenderOutputValidationError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        db.refresh(command)
+        db.refresh(job)
+        if command.status in _TERMINAL_COMMAND_STATUSES:
+            raise HTTPException(status_code=409, detail="Perintah sudah selesai; upload ulang ditolak.")
+        if job.status in _TERMINAL_JOB_STATUSES:
+            raise HTTPException(status_code=409, detail="Render job sudah selesai; upload ulang ditolak.")
+        os.replace(temp, target)
+        job.output_path = str(target)
+        db.commit()
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+        with _ACTIVE_UPLOADS_LOCK:
+            _ACTIVE_UPLOADS.discard(command.id)
+    return {
+        "outputPath": str(target),
+        "size": total,
+        "duration": info["duration"],
+        "videoCodec": info["videoCodec"],
+    }
 
 
 @router.post("/{device_id}/commands/{command_id}/result", response_model=DeviceCommandResponse)

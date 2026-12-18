@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import re
+import shutil
 import subprocess
 import threading
 from datetime import UTC, datetime
@@ -39,6 +41,86 @@ class RenderServiceError(Exception):
 
 class RenderJobNotFoundError(Exception):
     """The render job does not exist."""
+
+
+class FFprobeNotFoundError(RenderServiceError):
+    """Raised when no usable FFprobe binary can be found."""
+
+
+class RenderOutputValidationError(RenderServiceError):
+    """Raised when an uploaded render output fails FFprobe validation."""
+
+
+def resolve_ffprobe(settings: Settings) -> str:
+    override = settings.ffprobe_path
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+        found = shutil.which(override)
+        if found:
+            return found
+        raise FFprobeNotFoundError(f"FFprobe tidak ditemukan: {override}")
+    ffmpeg = settings.ffmpeg_path
+    if ffmpeg:
+        candidate = Path(ffmpeg).expanduser()
+        name = "ffprobe.exe" if candidate.suffix.lower() == ".exe" else "ffprobe"
+        sibling = candidate.with_name(name)
+        if sibling.is_file():
+            return str(sibling)
+    found = shutil.which("ffprobe")
+    if found:
+        return found
+    raise FFprobeNotFoundError("FFprobe tidak tersedia; file output tidak dapat divalidasi.")
+
+
+def validate_render_output(path: Path, settings: Settings) -> dict[str, Any]:
+    """Validate a render output file with FFprobe and return basic media info."""
+    ffprobe = resolve_ffprobe(settings)
+    try:
+        result = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise RenderOutputValidationError(f"FFprobe gagal dijalankan: {exc}") from exc
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip().splitlines()
+        message = detail[-1] if detail else "FFprobe menolak file."
+        raise RenderOutputValidationError(f"File output bukan video yang valid: {message}")
+    try:
+        data = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise RenderOutputValidationError("Keluaran FFprobe tidak dapat dibaca.") from exc
+    streams = data.get("streams") or []
+    video = next((item for item in streams if item.get("codec_type") == "video"), None)
+    if video is None:
+        raise RenderOutputValidationError("File output tidak memiliki stream video.")
+    raw_duration = (data.get("format") or {}).get("duration") or video.get("duration")
+    try:
+        duration = float(raw_duration)
+    except (TypeError, ValueError) as exc:
+        raise RenderOutputValidationError("Durasi video output tidak dapat dibaca.") from exc
+    if duration <= 0:
+        raise RenderOutputValidationError("Durasi video output tidak valid.")
+    return {
+        "duration": duration,
+        "videoCodec": video.get("codec_name"),
+        "width": video.get("width"),
+        "height": video.get("height"),
+    }
 
 
 def _audit(db: Session, organization: Organization, action: str, entity_type: str, entity_id: str, details: dict | None = None) -> None:
@@ -179,7 +261,7 @@ def build_command(
     height = int(settings_payload.get("height", 1080))
 
     loop_videos = bool(visual.get("loopVideos", False))
-    args: list[str] = [ffmpeg, "-y", "-hide_banner", "-loglevel", "error"]
+    args: list[str] = [ffmpeg, "-y", "-hide_banner", "-loglevel", "info"]
     visual_slots: list[tuple[int, bool, float]] = []
     audio_slots: list[tuple[int, bool, float]] = []
     input_index = 0
@@ -530,6 +612,7 @@ def get_render_spec(
         "totalDuration": total_duration,
         "outputPath": str(output_path),
         "encoder": encoder,
+        "maxOutputBytes": settings.render_output_max_bytes,
         "assets": assets,
     }
 
