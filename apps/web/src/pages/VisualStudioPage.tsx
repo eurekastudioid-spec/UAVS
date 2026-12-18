@@ -38,6 +38,36 @@ interface VisualSettings {
   visualizerOpacity: number;
 }
 
+interface AssetSummary {
+  id: string;
+  kind: string;
+  filename: string;
+  isValid: boolean;
+}
+
+interface AssetListResponse {
+  items: AssetSummary[];
+}
+
+interface OverlayConfig {
+  position: string;
+  widthPercent: number;
+  opacity: number;
+  marginPercent: number;
+}
+
+interface OverlayItem {
+  id: string;
+  name: string;
+  assetId: string | null;
+  enabled: boolean;
+  config: OverlayConfig;
+}
+
+interface OverlayListResponse {
+  items: OverlayItem[];
+}
+
 const DEFAULT_SETTINGS: VisualSettings = {
   camera: "none",
   cameraStrength: 1.15,
@@ -83,6 +113,8 @@ async function fetchJson<T>(baseUrl: string, path: string, init?: RequestInit): 
 
 const selectClass =
   "h-10 w-full rounded-xl border border-studio-700/80 bg-studio-900/60 px-3 text-sm text-studio-100";
+const inputClass =
+  "h-10 w-full rounded-xl border border-studio-700/80 bg-studio-900/60 px-3 text-sm text-studio-100";
 
 export function VisualStudioPage({ section }: { section: VisualSection }) {
   const apiBaseUrl = useSettingsStore((state) => state.apiBaseUrl);
@@ -95,6 +127,16 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
   const [isSaving, setIsSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [overlays, setOverlays] = useState<OverlayItem[]>([]);
+  const [imageAssets, setImageAssets] = useState<AssetSummary[]>([]);
+  const [overlayName, setOverlayName] = useState("");
+  const [overlayAssetId, setOverlayAssetId] = useState("");
+  const [overlayPosition, setOverlayPosition] = useState("top-right");
+  const [overlayWidth, setOverlayWidth] = useState(15);
+  const [overlayOpacity, setOverlayOpacity] = useState(1);
+  const [overlayMargin, setOverlayMargin] = useState(2);
+  const [isSavingOverlay, setIsSavingOverlay] = useState(false);
 
   function patch(next: Partial<VisualSettings>) {
     setSettings((current) => ({ ...current, ...next }));
@@ -138,6 +180,107 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
     }
     void loadSettings(projectId);
   }, [apiBaseUrl, projectId]);
+
+  useEffect(() => {
+    async function loadOverlays(nextProjectId: string) {
+      if (!nextProjectId) {
+        setOverlays([]);
+        setImageAssets([]);
+        return;
+      }
+      try {
+        const [assetResult, overlayResult] = await Promise.all([
+          fetchJson<AssetListResponse>(apiBaseUrl, `/projects/${nextProjectId}/assets`),
+          fetchJson<OverlayListResponse>(apiBaseUrl, `/projects/${nextProjectId}/overlays`),
+        ]);
+        const images = assetResult.items.filter(
+          (item) =>
+            item.kind === "visual" &&
+            item.isValid &&
+            /\.(png|jpe?g|webp|bmp)$/i.test(item.filename),
+        );
+        setImageAssets(images);
+        setOverlayAssetId((current) =>
+          images.some((item) => item.id === current) ? current : (images[0]?.id ?? ""),
+        );
+        setOverlays(overlayResult.items);
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Gagal memuat overlay logo.");
+      }
+    }
+    void loadOverlays(projectId);
+  }, [apiBaseUrl, projectId]);
+
+  async function reloadOverlays() {
+    if (!projectId) return;
+    const result = await fetchJson<OverlayListResponse>(
+      apiBaseUrl,
+      `/projects/${projectId}/overlays`,
+    );
+    setOverlays(result.items);
+  }
+
+  async function handleAddOverlay() {
+    if (!projectId || !overlayAssetId) return;
+    setError(null);
+    setIsSavingOverlay(true);
+    try {
+      await fetchJson<OverlayItem>(apiBaseUrl, `/projects/${projectId}/overlays`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: overlayName.trim() || "Logo",
+          assetId: overlayAssetId,
+          enabled: true,
+          config: {
+            position: overlayPosition,
+            widthPercent: overlayWidth,
+            opacity: overlayOpacity,
+            marginPercent: overlayMargin,
+          },
+        }),
+      });
+      setOverlayName("");
+      await reloadOverlays();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Gagal menambah overlay logo.");
+    } finally {
+      setIsSavingOverlay(false);
+    }
+  }
+
+  async function handleToggleOverlay(overlay: OverlayItem) {
+    if (!projectId) return;
+    setError(null);
+    try {
+      await fetchJson<OverlayItem>(apiBaseUrl, `/projects/${projectId}/overlays/${overlay.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !overlay.enabled }),
+      });
+      await reloadOverlays();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Gagal mengubah overlay logo.");
+    }
+  }
+
+  async function handleDeleteOverlay(overlayId: string) {
+    if (!projectId) return;
+    setError(null);
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/projects/${projectId}/overlays/${overlayId}`,
+        { method: "DELETE" },
+      );
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw new Error(payload?.detail ?? `Permintaan gagal (${response.status}).`);
+      }
+      await reloadOverlays();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Gagal menghapus overlay logo.");
+    }
+  }
 
   async function handleSave() {
     if (!projectId) return;
@@ -396,6 +539,148 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
           </div>
         </CardContent>
       </Card>
+
+      {section === "visual" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Overlay logo</CardTitle>
+            <CardDescription>
+              Logo gambar ditempel di atas video hasil render. Posisi, lebar, dan transparansi
+              dipakai FFmpeg saat render job berikutnya.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Gambar logo</span>
+                <select
+                  className={selectClass}
+                  value={overlayAssetId}
+                  disabled={!imageAssets.length}
+                  onChange={(event) => setOverlayAssetId(event.target.value)}
+                >
+                  {imageAssets.length ? (
+                    imageAssets.map((asset) => (
+                      <option key={asset.id} value={asset.id}>
+                        {asset.filename}
+                      </option>
+                    ))
+                  ) : (
+                    <option value="">Belum ada aset gambar</option>
+                  )}
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Nama overlay</span>
+                <input
+                  className={inputClass}
+                  placeholder="Logo"
+                  value={overlayName}
+                  onChange={(event) => setOverlayName(event.target.value)}
+                />
+              </label>
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Posisi</span>
+                <select
+                  className={selectClass}
+                  value={overlayPosition}
+                  onChange={(event) => setOverlayPosition(event.target.value)}
+                >
+                  <option value="top-left">Kiri atas</option>
+                  <option value="top-right">Kanan atas</option>
+                  <option value="bottom-left">Kiri bawah</option>
+                  <option value="bottom-right">Kanan bawah</option>
+                  <option value="center">Tengah</option>
+                </select>
+              </label>
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Lebar: {overlayWidth}% dari lebar video</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={100}
+                  step={1}
+                  className="w-full"
+                  value={overlayWidth}
+                  onChange={(event) => setOverlayWidth(Number(event.target.value))}
+                />
+              </label>
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Transparansi: {overlayOpacity.toFixed(2)}</span>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  className="w-full"
+                  value={overlayOpacity}
+                  onChange={(event) => setOverlayOpacity(Number(event.target.value))}
+                />
+              </label>
+              <label className="space-y-1.5 text-sm text-studio-200">
+                <span>Margin: {overlayMargin}% dari sisi video</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={20}
+                  step={0.5}
+                  className="w-full"
+                  value={overlayMargin}
+                  onChange={(event) => setOverlayMargin(Number(event.target.value))}
+                />
+              </label>
+            </div>
+            <Button
+              onClick={() => void handleAddOverlay()}
+              disabled={!projectId || !overlayAssetId || isSavingOverlay}
+            >
+              {isSavingOverlay ? "Menambah..." : "Tambah overlay"}
+            </Button>
+
+            {overlays.length ? (
+              <div className="space-y-2">
+                {overlays.map((overlay) => (
+                  <div
+                    key={overlay.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-studio-700/60 bg-studio-900/45 p-3 text-sm"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium text-studio-100">{overlay.name}</span>
+                        <Badge variant={overlay.enabled ? "success" : "neutral"}>
+                          {overlay.enabled ? "Aktif" : "Nonaktif"}
+                        </Badge>
+                      </div>
+                      <div className="mt-1 text-xs text-studio-400">
+                        {overlay.config.position} · lebar {overlay.config.widthPercent}% ·
+                        transparansi {overlay.config.opacity} · margin {overlay.config.marginPercent}%
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => void handleToggleOverlay(overlay)}
+                      >
+                        {overlay.enabled ? "Nonaktifkan" : "Aktifkan"}
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => void handleDeleteOverlay(overlay.id)}
+                      >
+                        Hapus
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-sm text-studio-400">Belum ada overlay logo untuk proyek ini.</div>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

@@ -9,6 +9,7 @@ import {
   Database,
   Film,
   FolderKanban,
+  Images,
   Layers,
   MonitorPlay,
   RefreshCw,
@@ -101,6 +102,13 @@ const ACTIVE_PHASES = [
     icon: Activity,
     tone: "text-lime-300 bg-lime-400/10 border-lime-400/25",
   },
+  {
+    phase: 11,
+    title: "Batch, Overlay & Pemulihan",
+    detail: "Render batch L1–L4, overlay logo di video, dan pemulihan job macet saat backend mulai.",
+    icon: Images,
+    tone: "text-fuchsia-300 bg-fuchsia-400/10 border-fuchsia-400/25",
+  },
 ] as const;
 
 const EQ_BARS = [38, 62, 46, 84, 58, 94, 70, 52, 78, 42, 88, 64, 48, 72, 34, 56, 82, 60, 44, 68];
@@ -130,7 +138,7 @@ export function DashboardPage() {
           <div>
             <Badge variant="info" className="mb-5">
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
-              {RELEASE_STAGE} · Audio, Playlist, Render, Visual, Lyrics, YouTube
+              {RELEASE_STAGE} · Audio, Playlist, Render, Visual, Overlay, YouTube
             </Badge>
             <h2 className="max-w-2xl text-3xl font-bold leading-[1.12] tracking-tight text-white sm:text-4xl lg:text-[2.75rem]">
               Ruang produksi video otomatis,{" "}
@@ -320,7 +328,7 @@ export function DashboardPage() {
             </h2>
           </div>
           <p className="max-w-md text-xs leading-relaxed text-studio-400 sm:text-right">
-            FASE 2 sampai 10 sudah aktif di backend dan web.
+            FASE 2 sampai 11 sudah aktif di backend dan web.
           </p>
         </div>
 
@@ -353,7 +361,7 @@ export function DashboardPage() {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-studio-400">
-          Semua fase 0–10 selesai. Desktop native Tauri, Docker Compose, dan YouTube OAuth nyata
+          Semua fase 0–11 selesai. Desktop native Tauri, Docker Compose, dan YouTube OAuth nyata
           tetap perlu verifikasi di mesin yang mendukung.
         </p>
       </section>

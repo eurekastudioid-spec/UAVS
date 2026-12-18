@@ -1,6 +1,6 @@
 # Agent Handoff — ULTIMATE AUTO VIDEO STUDIO
 
-Status: PHASE 0 sampai PHASE 10 selesai. Aplikasi siap untuk verifikasi di mesin Windows dengan
+Status: PHASE 0 sampai PHASE 11 selesai. Aplikasi siap untuk verifikasi di mesin Windows dengan
 Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
 
 ## Project
@@ -13,6 +13,7 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
 ## Read first
 
 - `README.md`
+- `docs/phase-11.md`
 - `docs/phase-10.md`
 - `docs/phase-9.md`
 - `docs/architecture.md`
@@ -38,13 +39,18 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
 - PHASE 10: integrasi konfigurasi proyek ke render, pemilihan encoder + fallback GPU ke CPU,
   cache probe encoder, error worker ditangani, tes integrasi render L1–L4 dan alur akun penuh,
   dokumen rilis.
+- PHASE 11: batch render L1–L4 (`/render-batches`) dengan status agregat dan kuota per jumlah
+  render, overlay logo (`/overlays`) yang ditempel FFmpeg ke video, serta pemulihan job `running`
+  yang macet dan antre ulang job `queued` lokal saat backend mulai.
 
 ## Known limits
 
 - Desktop native Tauri, Docker Compose, PostgreSQL live, dan Google OAuth nyata belum diuji di VM
   Linux ini.
-- Lirik belum dibakar ke video; overlay logo belum didukung; batch render belum punya API khusus.
-- Job `running` saat proses backend mati belum dipulihkan otomatis.
+- Lirik belum dibakar ke video (butuh font sistem yang tidak tersedia di VM pengembangan);
+  overlay hanya untuk gambar diam, belum video atau animasi.
+- Job `running` saat proses backend mati dipulihkan saat backend mulai; job macet saat proses
+  masih hidup belum dideteksi lewat heartbeat.
 - Belum ada refresh token, lupa kata sandi, verifikasi email, 2FA, atau rate limit login.
 
 ## Next step

@@ -33,6 +33,7 @@ interface ProjectDetailResponse {
 
 interface RenderJob {
   id: string;
+  batchId: string | null;
   mode: string;
   status: string;
   progress: number;
@@ -100,6 +101,7 @@ export function RenderQueuePage() {
   const [resolution, setResolution] = useState("1080p");
   const [error, setError] = useState<string | null>(null);
   const [isCreating, setIsCreating] = useState(false);
+  const [isCreatingBatch, setIsCreatingBatch] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
 
   const hasActiveJobs = jobs.some((job) => ACTIVE_STATUSES.has(job.status));
@@ -217,6 +219,33 @@ export function RenderQueuePage() {
     }
   }
 
+  async function handleCreateBatch() {
+    if (!projectId) return;
+    setError(null);
+    setIsCreatingBatch(true);
+    try {
+      const size = RESOLUTIONS.find((item) => item.label === resolution) ?? RESOLUTIONS[1];
+      const batch = await fetchJson<{ id: string; jobs: RenderJob[] }>(
+        apiBaseUrl,
+        `/projects/${projectId}/render-batches`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            modes: ["L1", "L2", "L3", "L4"],
+            settings: { width: size.width, height: size.height },
+          }),
+        },
+      );
+      setSelectedJobId(batch.jobs[0]?.id ?? "");
+      await loadJobs(projectId);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Gagal membuat batch render.");
+    } finally {
+      setIsCreatingBatch(false);
+    }
+  }
+
   async function handleCancelJob(jobId: string) {
     if (!projectId) return;
     setError(null);
@@ -237,13 +266,13 @@ export function RenderQueuePage() {
     <div className="space-y-6">
       <section className="relative overflow-hidden rounded-3xl border border-studio-700/80 bg-studio-900/70 p-6 shadow-panel sm:p-8">
         <div className="relative">
-          <Badge variant="success">PHASE 4 · Render Queue aktif</Badge>
+          <Badge variant="success">PHASE 11 · Render Queue dan batch aktif</Badge>
           <h2 className="mt-5 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Render Queue
           </h2>
           <p className="mt-2 max-w-3xl text-sm leading-relaxed text-studio-300 sm:text-[15px]">
-            Buat render job dari timeline proyek, pantau progres FFmpeg, lihat log, dan batalkan
-            job yang sedang berjalan.
+            Buat render job dari timeline proyek, jalankan batch L1–L4 sekaligus, pantau progres
+            FFmpeg, lihat log, dan batalkan job yang sedang berjalan.
           </p>
         </div>
       </section>
@@ -312,9 +341,18 @@ export function RenderQueuePage() {
                 ))}
               </select>
             </div>
-            <Button onClick={() => void handleCreateJob()} disabled={!projectId || isCreating}>
-              {isCreating ? "Membuat job..." : "Mulai render"}
-            </Button>
+            <div className="flex flex-wrap gap-3">
+              <Button onClick={() => void handleCreateJob()} disabled={!projectId || isCreating}>
+                {isCreating ? "Membuat job..." : "Mulai render"}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => void handleCreateBatch()}
+                disabled={!projectId || isCreatingBatch}
+              >
+                {isCreatingBatch ? "Membuat batch..." : "Mulai batch L1–L4"}
+              </Button>
+            </div>
           </CardContent>
         </Card>
 
@@ -366,6 +404,11 @@ export function RenderQueuePage() {
                         </button>
                         <Badge variant={statusVariant(job.status)}>{job.status}</Badge>
                         <span className="text-xs text-studio-400">{job.mode}</span>
+                        {job.batchId ? (
+                          <span className="text-xs text-studio-400">
+                            Batch {job.batchId.slice(0, 8)}
+                          </span>
+                        ) : null}
                       </div>
                       <div className="mt-1 text-xs text-studio-400">
                         Dibuat {formatDateTime(job.createdAt)} · Percobaan {job.attempts}/

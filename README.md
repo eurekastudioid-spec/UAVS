@@ -3,10 +3,10 @@
 Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja dengan file lokal,
 **web app** untuk manajemen, dan **backend API** sebagai jembatan keduanya.
 
-> **Status saat ini: PHASE 10 selesai (Integrasi Penuh, Perbaikan Bug, Optimasi, Rilis).**
-> Audio Engine, Playlist Manager, Timeline Planner L1–L4, Render Queue, visual efek, editor
-> lirik dan timeline, YouTube Agent, Hybrid Worker, serta sistem akun dan lisensi sudah aktif.
-> Lihat [docs/phase-10.md](docs/phase-10.md) untuk rincian integrasi dan batasan rilis.
+> **Status saat ini: PHASE 11 selesai (Batch Render, Overlay Logo, dan Pemulihan Job).**
+> Audio Engine, Playlist Manager, Timeline Planner L1–L4, Render Queue dengan batch, visual efek
+> dan overlay logo, editor lirik dan timeline, YouTube Agent, Hybrid Worker, serta sistem akun
+> dan lisensi sudah aktif. Lihat [docs/phase-11.md](docs/phase-11.md) untuk rincian dan batasan.
 
 ![Project Manager](docs/screenshots/project-manager-1440.png)
 
@@ -139,6 +139,22 @@ Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja
   fallback GPU ke CPU, kegagalan worker, dan alur akun penuh sampai logout.
 - Detail, checklist acceptance test, dan batasan: [docs/phase-10.md](docs/phase-10.md).
 
+**PHASE 11 — Batch Render, Overlay Logo, dan Pemulihan Job**
+
+- **Batch render**: `POST /projects/{id}/render-batches` membuat satu batch berisi job untuk mode
+  `L1`–`L4` sekaligus (opsional `deviceId` untuk perangkat hybrid). Status batch (`queued`,
+  `running`, `completed`, `partial`, `failed`, `cancelled`) dihitung dari job-jobnya; kuota lisensi
+  diperiksa untuk seluruh mode dalam batch. Tombol **Mulai batch L1–L4** ada di Render Queue web.
+- **Overlay logo**: CRUD `/projects/{id}/overlays` untuk logo gambar (posisi, lebar, transparansi,
+  margin). Logo aktif ditempel ke video oleh FFmpeg saat render dan ikut dikirim ke perangkat
+  hybrid. Kartu **Overlay logo** ada di Visual Studio (Video Studio).
+- **Pemulihan job macet**: saat backend mulai, job `running` yang tertinggal ditandai `failed`
+  dengan log, dan job `queued` lokal dimasukkan ulang ke antrean worker.
+- Tes baru: CRUD overlay dan validasi aset, pemeriksaan piksel logo pada frame hasil render, batch
+  L1+L2 sampai selesai, batas kuota per jumlah render, pemulihan job, dan render spec hybrid dengan
+  overlay.
+- Tanpa migrasi baru. Detail dan batasan: [docs/phase-11.md](docs/phase-11.md).
+
 ## Prasyarat
 
 | Kebutuhan | Versi yang dipakai di pengembangan |
@@ -251,6 +267,10 @@ Semua di bawah `/api/v1`:
 | GET | `/projects/{id}/render-jobs/{job_id}` | Detail render job |
 | POST | `/projects/{id}/render-jobs/{job_id}/cancel` | Batalkan render job |
 | GET | `/projects/{id}/render-jobs/{job_id}/logs` | Log render job |
+| GET/POST | `/projects/{id}/render-batches` | Daftar dan buat batch render L1–L4 |
+| GET | `/projects/{id}/render-batches/{batch_id}` | Detail batch beserta job-jobnya |
+| GET/POST | `/projects/{id}/overlays` | Daftar dan tambah overlay logo |
+| PATCH/DELETE | `/projects/{id}/overlays/{overlay_id}` | Ubah atau hapus overlay logo |
 | GET/PUT | `/projects/{id}/visual-settings` | Ambil dan simpan pengaturan visual proyek |
 | GET/POST | `/projects/{id}/lyrics` | Daftar dan impor dokumen lirik |
 | GET/PATCH/DELETE | `/projects/{id}/lyrics/{lyrics_id}` | Detail, ubah, atau hapus lirik |
@@ -429,11 +449,12 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
 - Semua tombol produksi palsu sengaja tidak dibuat. Modul yang belum aktif hanya menampilkan ruang
   lingkup dan status.
 - Render Queue memakai worker in-process. Jalankan satu proses backend untuk antrean render.
-- Visual Studio belum mendukung masking objek, overlay logo, greenscreen, atau efek partikel.
-  Looper mengulang seluruh visual video, belum mengedit objek atau mask.
-- Lirik belum dibakar ke video: binary FFmpeg dari `imageio-ffmpeg` tidak menyertakan filter
-  `subtitles`, `ass`, maupun `drawtext`. PHASE 6 menyediakan impor, editor segmen, dan preview
-  karaoke; komposisi lirik ke video menyusul.
+- Visual Studio belum mendukung masking objek, greenscreen, atau efek partikel. Overlay logo
+  gambar sudah didukung (PHASE 11), tetapi overlay video dan animasi belum ada. Looper mengulang
+  seluruh visual video, belum mengedit objek atau mask.
+- Lirik belum dibakar ke video: filter `drawtext`/`subtitles` butuh font sistem, dan lingkungan
+  pengembangan Linux ini tidak memiliki font sehingga fitur belum dapat diuji. PHASE 6 menyediakan
+  impor, editor segmen, dan preview karaoke; komposisi lirik ke video menyusul.
 - Timeline Editor memakai input angka, belum drag and drop, zoom, atau undo/redo. Track terkunci
   menolak perubahan clip.
 - Untuk clip visual, durasi segmen mengikuti clip audio; posisi dan in point visual tetap dipakai.
@@ -443,7 +464,11 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
   terenkripsi di database, tetapi belum ada endpoint thumbnail atau playlist YouTube dan belum ada
   penghapusan video dari YouTube.
 - Worker upload YouTube berjalan in-process; jalankan satu proses backend. Upload yang macet di
-  status `uploading` saat proses mati belum dipulihkan otomatis. Analitik baru level channel harian.
+  status `uploading` saat proses mati dipulihkan otomatis saat worker mulai. Analitik baru level
+  channel harian.
+- Job render yang `running` saat proses backend mati ditandai `failed` saat backend mulai ulang dan
+  job `queued` lokal dimasukkan ulang ke antrean; job yang macet saat proses masih hidup belum
+  dideteksi lewat heartbeat.
 - Desktop native, Docker Compose, dan PostgreSQL live belum diuji di lingkungan pengembangan ini.
 - Admin Dashboard (`apps/admin`) berjalan terpisah dari Docker Compose web; lihat
   [docs/phase-9.md](docs/phase-9.md). Belum ada refresh token, lupa kata sandi, verifikasi email,
@@ -459,7 +484,6 @@ npm run typecheck
 npm run build
 ```
 
-Hasil terakhir (PHASE 10): 86 tes backend lulus, 29 tes JavaScript lulus, Ruff bersih, typecheck
-lulus, build web/admin/desktop UI lulus, CLI `create-admin` diuji terhadap database bermigrasi,
-dan smoke test browser memuat Dashboard serta Render Queue nyata. Rincian dan batasan ada di
-[docs/phase-10.md](docs/phase-10.md). Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).
+Hasil terakhir (PHASE 11): 92 tes backend lulus, 29 tes JavaScript lulus, Ruff bersih, typecheck
+lulus, build web/admin/desktop UI lulus. Rincian dan batasan ada di [docs/phase-11.md](docs/phase-11.md)
+dan [docs/phase-10.md](docs/phase-10.md). Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).

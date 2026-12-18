@@ -19,7 +19,7 @@ export interface HealthResponse {
 }
 
 export const APP_NAME = "ULTIMATE AUTO VIDEO STUDIO";
-export const RELEASE_STAGE = "PHASE 10";
+export const RELEASE_STAGE = "PHASE 11";
 
 export type StudioModuleId =
   | "dashboard"

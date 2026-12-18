@@ -11,6 +11,7 @@ from app.api.routes import (
     health,
     licenses,
     lyrics,
+    overlays,
     playlists,
     presets,
     projects,
@@ -29,7 +30,9 @@ api_router.include_router(audio.router)
 api_router.include_router(audio.project_router)
 api_router.include_router(playlists.router)
 api_router.include_router(render.router)
+api_router.include_router(render.batch_router)
 api_router.include_router(visual.router)
+api_router.include_router(overlays.router)
 api_router.include_router(lyrics.router)
 api_router.include_router(timeline.router)
 api_router.include_router(youtube.router)

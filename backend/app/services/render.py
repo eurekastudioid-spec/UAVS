@@ -22,10 +22,11 @@ from app.core.config import Settings
 from app.db.session import SessionLocal
 from app.models.identity import AuditLog, Organization
 from app.models.projects import Asset, Project
-from app.models.render import RenderJob, RenderLog
+from app.models.render import RenderBatch, RenderJob, RenderLog
 from app.models.timeline import TimelineClip, TimelineTrack
-from app.schemas.render import RenderJobCreate
+from app.schemas.render import RenderBatchCreate, RenderJobCreate
 from app.services import audio as audio_service
+from app.services import overlays as overlay_service
 from app.services import projects as project_service
 from app.services import render_queue
 from app.services import visual as visual_service
@@ -64,6 +65,10 @@ class RenderServiceError(Exception):
 
 class RenderJobNotFoundError(Exception):
     """The render job does not exist."""
+
+
+class RenderBatchNotFoundError(Exception):
+    """The render batch does not exist."""
 
 
 class FFprobeNotFoundError(RenderServiceError):
@@ -346,6 +351,7 @@ def build_command(
     ffmpeg: str,
     encoder: str,
     visual_settings: dict[str, Any] | None = None,
+    overlays: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     if not segments:
         raise RenderServiceError("Timeline kosong; tidak ada yang dirender.")
@@ -407,6 +413,16 @@ def build_command(
         audio_slots.append((input_index, False, duration))
         input_index += 1
 
+    total_duration = sum(
+        float(segment["duration"]) + float(segment.get("gap_before", 0.0))
+        for segment in segments
+    )
+    overlay_slots: list[tuple[int, dict[str, Any]]] = []
+    for overlay in overlays or []:
+        args += ["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(overlay["path"])]
+        overlay_slots.append((input_index, overlay))
+        input_index += 1
+
     count = len(visual_slots)
     filters: list[str] = []
     for index, (video_index, is_gap, duration) in enumerate(visual_slots):
@@ -443,6 +459,34 @@ def build_command(
     else:
         video_map = "[v]"
         audio_map = "[a]"
+
+    for n, (overlay_index, overlay) in enumerate(overlay_slots):
+        position = str(overlay.get("position", "top-right"))
+        width_percent = max(1.0, min(100.0, float(overlay.get("widthPercent", 15.0))))
+        opacity = max(0.0, min(1.0, float(overlay.get("opacity", 1.0))))
+        margin_percent = max(0.0, min(20.0, float(overlay.get("marginPercent", 2.0))))
+        logo_width = max(2, round(width * width_percent / 100.0))
+        margin_x = round(width * margin_percent / 100.0)
+        margin_y = round(height * margin_percent / 100.0)
+        if position == "top-left":
+            x_expr, y_expr = f"{margin_x}", f"{margin_y}"
+        elif position == "bottom-left":
+            x_expr, y_expr = f"{margin_x}", f"main_h-overlay_h-{margin_y}"
+        elif position == "bottom-right":
+            x_expr, y_expr = f"main_w-overlay_w-{margin_x}", f"main_h-overlay_h-{margin_y}"
+        elif position == "center":
+            x_expr, y_expr = "(main_w-overlay_w)/2", "(main_h-overlay_h)/2"
+        else:
+            x_expr, y_expr = f"main_w-overlay_w-{margin_x}", f"{margin_y}"
+        filters.append(
+            f"[{overlay_index}:v]scale={logo_width}:-2,format=rgba,"
+            f"colorchannelmixer=aa={opacity:.2f}[logo{n}]"
+        )
+        filters.append(
+            f"{video_map}[logo{n}]overlay=x={x_expr}:y={y_expr}:eof_action=pass[ov{n}]"
+        )
+        video_map = f"[ov{n}]"
+
     filter_complex = ";".join(filters)
 
     args += [
@@ -473,6 +517,9 @@ def _update_job(job_id: str, session_factory=SessionLocal, **fields: Any) -> Non
             return
         for key, value in fields.items():
             setattr(job, key, value)
+        db.flush()
+        if job.batch_id:
+            refresh_batch_status(db, job.batch_id)
         db.commit()
 
 
@@ -550,10 +597,14 @@ def process_render_job(job_id: str, settings: Settings, session_factory=SessionL
         project = db.get(Project, job.project_id)
         segments = _segments(db, project) if project is not None else []
         visual_settings = visual_service.get_visual_settings(db, project).model_dump() if project is not None else {}
+        overlays = overlay_service.render_overlays(db, project) if project is not None else []
         job_settings = dict(job.settings or {})
         job.status = "running"
         job.started_at = datetime.now(UTC)
         job.attempts += 1
+        db.flush()
+        if job.batch_id:
+            refresh_batch_status(db, job.batch_id)
         db.commit()
 
     if not segments:
@@ -588,7 +639,7 @@ def process_render_job(job_id: str, settings: Settings, session_factory=SessionL
     for index, active_encoder in enumerate(attempts):
         try:
             command = build_command(
-                segments, output_path, job_settings, ffmpeg, active_encoder, visual_settings
+                segments, output_path, job_settings, ffmpeg, active_encoder, visual_settings, overlays
             )
         except RenderServiceError as exc:
             _fail_job(job_id, str(exc), session_factory=session_factory)
@@ -752,6 +803,7 @@ def get_render_spec(
     if not segments:
         raise RenderServiceError("Timeline kosong; tidak ada yang dirender.")
     visual_settings = visual_service.get_visual_settings(db, project).model_dump()
+    overlays = overlay_service.render_overlays(db, project)
     job_settings = dict(job.settings or {})
     ffmpeg = settings.ffmpeg_path or "ffmpeg"
     try:
@@ -765,7 +817,7 @@ def get_render_spec(
     output_path = output_dir / f"{job.id}.mp4"
     codec = normalize_codec(job_settings.get("videoCodec", "h264"))
     encoder = detect_video_encoder(ffmpeg, job_settings.get("encoder", "auto"), codec)
-    command = build_command(segments, output_path, job_settings, ffmpeg, encoder, visual_settings)
+    command = build_command(segments, output_path, job_settings, ffmpeg, encoder, visual_settings, overlays)
     total_duration = sum(float(segment["duration"]) for segment in segments)
     # Collect unique assets so the desktop agent can download them locally.
     asset_map: dict[str, str] = {}
@@ -781,6 +833,15 @@ def get_render_spec(
                 asset_map[asset_id] = str(_asset_path(asset))
             except Exception:
                 continue
+    for overlay in overlays:
+        asset_id = overlay.get("asset_id")
+        if not isinstance(asset_id, str) or asset_id in asset_map:
+            continue
+        asset = db.get(Asset, asset_id)
+        if asset is None:
+            continue
+        with contextlib.suppress(Exception):
+            asset_map[asset_id] = str(_asset_path(asset))
     assets = [{"assetId": aid, "serverPath": path} for aid, path in asset_map.items()]
     return {
         "jobId": job.id,
@@ -823,7 +884,184 @@ def cancel_render_job(db: Session, project: Project, job_id: str) -> RenderJob:
             proc.terminate()
     job.status = "cancelled"
     job.completed_at = datetime.now(UTC)
+    db.flush()
+    if job.batch_id:
+        refresh_batch_status(db, job.batch_id)
     db.commit()
     db.refresh(job)
     _add_log(job_id, "info", "Render dibatalkan oleh pengguna.")
     return job
+
+
+def refresh_batch_status(db: Session, batch_id: str) -> str | None:
+    """Recompute and store the aggregate status of a render batch."""
+    batch = db.get(RenderBatch, batch_id)
+    if batch is None:
+        return None
+    jobs = list(db.scalars(select(RenderJob).where(RenderJob.batch_id == batch_id)).all())
+    statuses = [job.status for job in jobs]
+    now = datetime.now(UTC)
+    if not statuses:
+        status = "queued"
+    elif all(item == "completed" for item in statuses):
+        status = "completed"
+    elif any(item in {"queued", "running"} for item in statuses):
+        status = "running" if any(item in {"running", "completed"} for item in statuses) else "queued"
+    elif all(item == "cancelled" for item in statuses):
+        status = "cancelled"
+    elif any(item == "completed" for item in statuses):
+        status = "partial"
+    else:
+        status = "failed"
+    batch.status = status
+    if any(item in {"running", "completed"} for item in statuses) and batch.started_at is None:
+        batch.started_at = now
+    if statuses and all(item in {"completed", "failed", "cancelled"} for item in statuses):
+        if batch.completed_at is None:
+            batch.completed_at = now
+    else:
+        batch.completed_at = None
+    return status
+
+
+def get_batch_jobs(db: Session, batch_id: str) -> list[RenderJob]:
+    return list(
+        db.scalars(
+            select(RenderJob)
+            .where(RenderJob.batch_id == batch_id)
+            .order_by(RenderJob.created_at, RenderJob.mode)
+        ).all()
+    )
+
+
+def create_render_batch(
+    db: Session,
+    organization: Organization,
+    project: Project,
+    payload: RenderBatchCreate,
+    settings: Settings,
+) -> RenderBatch:
+    """Create one render job per requested logic mode under a single batch."""
+    segments = _segments(db, project)
+    if not segments:
+        raise RenderServiceError("Timeline kosong; buat timeline terlebih dahulu.")
+    modes = list(dict.fromkeys(payload.modes))
+    device_id = getattr(payload, "deviceId", None)
+    device = None
+    if device_id is not None:
+        from app.models.identity import Device
+
+        device = db.get(Device, device_id)
+        if device is None or device.organization_id != organization.id:
+            raise RenderServiceError("Perangkat tidak ditemukan.")
+        if device.status == "revoked":
+            raise RenderServiceError("Perangkat sudah dicabut.")
+
+    defaults = project_render_defaults(db, project)
+    base_name = (payload.name or "").strip() or f"Batch {', '.join(modes)}"
+    batch = RenderBatch(
+        organization_id=organization.id,
+        project_id=project.id,
+        name=base_name[:200],
+        status="queued",
+        total_jobs=len(modes),
+    )
+    db.add(batch)
+    db.flush()
+    jobs: list[RenderJob] = []
+    for mode in modes:
+        settings_payload = {**defaults, **dict(payload.settings or {})}
+        settings_payload["name"] = f"{base_name} · {mode}"[:200]
+        job = RenderJob(
+            organization_id=organization.id,
+            project_id=project.id,
+            batch_id=batch.id,
+            device_id=device.id if device is not None else None,
+            mode=mode,
+            status="queued",
+            settings=settings_payload,
+        )
+        db.add(job)
+        db.flush()
+        jobs.append(job)
+        if device is not None:
+            from app.models.identity import DeviceCommand
+
+            db.add(
+                DeviceCommand(
+                    device_id=device.id,
+                    organization_id=organization.id,
+                    command_type="render",
+                    payload={"jobId": job.id, "projectId": project.id, "mode": mode},
+                    status="pending",
+                )
+            )
+    _audit(db, organization, "render.batch.created", "render_batch", batch.id, {"modes": modes})
+    db.commit()
+    db.refresh(batch)
+    for job in jobs:
+        db.refresh(job)
+    if device is None:
+        for job in jobs:
+            render_queue.enqueue(job.id)
+    return batch
+
+
+def list_render_batches(db: Session, project: Project) -> list[RenderBatch]:
+    batches = list(
+        db.scalars(
+            select(RenderBatch)
+            .where(RenderBatch.project_id == project.id)
+            .order_by(RenderBatch.created_at.desc())
+        ).all()
+    )
+    for batch in batches:
+        refresh_batch_status(db, batch.id)
+    db.commit()
+    return batches
+
+
+def get_render_batch(db: Session, project: Project, batch_id: str) -> RenderBatch:
+    batch = db.get(RenderBatch, batch_id)
+    if batch is None or batch.project_id != project.id:
+        raise RenderBatchNotFoundError(batch_id)
+    refresh_batch_status(db, batch.id)
+    db.commit()
+    db.refresh(batch)
+    return batch
+
+
+def recover_stuck_render_jobs(db: Session, *, older_than_seconds: float = 0) -> int:
+    """Mark jobs left in ``running`` after a backend stop as failed."""
+    now = datetime.now(UTC)
+    jobs = list(db.scalars(select(RenderJob).where(RenderJob.status == "running")).all())
+    recovered = 0
+    for job in jobs:
+        if older_than_seconds > 0 and job.started_at is not None:
+            started = job.started_at
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+            if (now - started).total_seconds() < older_than_seconds:
+                continue
+        message = "Backend berhenti saat render berjalan; jalankan ulang render."
+        job.status = "failed"
+        job.error = message
+        job.completed_at = now
+        db.add(RenderLog(job_id=job.id, level="error", message=message))
+        db.flush()
+        if job.batch_id:
+            refresh_batch_status(db, job.batch_id)
+        recovered += 1
+    if recovered:
+        db.commit()
+    return recovered
+
+
+def requeue_pending_jobs(db: Session) -> list[str]:
+    """Return ids of queued local jobs that must be enqueued again after a restart."""
+    jobs = db.scalars(
+        select(RenderJob).where(
+            RenderJob.status == "queued", RenderJob.device_id.is_(None)
+        )
+    ).all()
+    return [job.id for job in jobs]

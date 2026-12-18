@@ -358,6 +358,7 @@ def enforce_limit(
     settings: Settings,
     *,
     exclude_device_fingerprint: str | None = None,
+    count: int = 1,
 ) -> None:
     """Block an action that would exceed the organization's plan limits.
 
@@ -381,7 +382,7 @@ def enforce_limit(
             raise LicenseLimitError(f"Batas proyek paket {summary['planLabel']} ({limit}) sudah tercapai.")
     elif kind == "renders":
         limit = summary["maxRendersPerMonth"]
-        if limit is not None and usage["rendersThisMonth"] >= limit:
+        if limit is not None and usage["rendersThisMonth"] + max(1, count) > limit:
             raise LicenseLimitError(
                 f"Batas render bulan ini untuk paket {summary['planLabel']} ({limit}) sudah tercapai."
             )

@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import get_settings
+from app.db.session import SessionLocal
 from app.services import render, render_queue, youtube_queue
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -29,12 +30,21 @@ async def lifespan(app: FastAPI):
         )
     render_queue.start_worker()
     youtube_queue.start_worker()
+    with SessionLocal() as db:
+        recovered = render.recover_stuck_render_jobs(db)
+        pending_jobs = render.requeue_pending_jobs(db)
+    if recovered:
+        logging.getLogger(__name__).warning(
+            "Marked %d interrupted render jobs as failed.", recovered
+        )
+    for job_id in pending_jobs:
+        render_queue.enqueue(job_id)
     yield
 
 
 app = FastAPI(
     title=settings.app_name,
-    description="Backend API untuk produksi video otomatis. PHASE 10: Integrasi Penuh dan Rilis.",
+    description="Backend API untuk produksi video otomatis. PHASE 11: Batch Render, Overlay Logo, dan Pemulihan Job.",
     version=settings.app_version,
     docs_url="/docs",
     redoc_url=None,
