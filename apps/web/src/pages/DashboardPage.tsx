@@ -80,6 +80,27 @@ const ACTIVE_PHASES = [
     icon: MonitorPlay,
     tone: "text-teal-300 bg-teal-400/10 border-teal-400/25",
   },
+  {
+    phase: 8,
+    title: "Hybrid Worker",
+    detail: "Perangkat desktop, heartbeat, perintah render lokal, dan validasi output FFprobe.",
+    icon: Server,
+    tone: "text-cyan-300 bg-cyan-400/10 border-cyan-400/25",
+  },
+  {
+    phase: 9,
+    title: "Lisensi & Admin",
+    detail: "Akun, isolasi organisasi, paket lisensi, dan Admin Dashboard.",
+    icon: ShieldCheck,
+    tone: "text-amber-300 bg-amber-400/10 border-amber-400/25",
+  },
+  {
+    phase: 10,
+    title: "Integrasi & Rilis",
+    detail: "Fallback encoder GPU ke CPU, tes integrasi L1–L4, dan optimasi.",
+    icon: Activity,
+    tone: "text-lime-300 bg-lime-400/10 border-lime-400/25",
+  },
 ] as const;
 
 const EQ_BARS = [38, 62, 46, 84, 58, 94, 70, 52, 78, 42, 88, 64, 48, 72, 34, 56, 82, 60, 44, 68];
@@ -271,13 +292,17 @@ export function DashboardPage() {
               label="YouTube Agent"
               detail="OAuth channel, token terenkripsi, draft upload, upload terjadwal, analitik harian"
             />
+            <ReadinessRow
+              ok
+              label="Akun & lisensi"
+              detail="Bearer token, isolasi organisasi, paket lisensi, dan Admin Dashboard"
+            />
 
             <div className="!mt-5 flex items-start gap-2.5 rounded-xl border border-studio-700/70 bg-studio-900/60 p-3.5">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" aria-hidden />
               <p className="text-xs leading-relaxed text-studio-300">
-                Belum ada autentikasi pengguna. Data dipisahkan per organisasi lewat header
-                X-Organization-Id, tetapi itu belum menjadi batas keamanan. Jalankan backend hanya
-                untuk pengembangan lokal sampai FASE 9.
+                Autentikasi Bearer dan isolasi organisasi aktif. Di luar APP_ENV=development dan
+                test, semua request wajib memakai token. Isi AUTH_SECRET acak sebelum deploy publik.
               </p>
             </div>
           </CardContent>
@@ -295,11 +320,11 @@ export function DashboardPage() {
             </h2>
           </div>
           <p className="max-w-md text-xs leading-relaxed text-studio-400 sm:text-right">
-            FASE 2 sampai 7 sudah aktif. FASE 8 sampai 10 menyusul bertahap.
+            FASE 2 sampai 10 sudah aktif di backend dan web.
           </p>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {ACTIVE_PHASES.map((item) => {
             const Icon = item.icon;
             return (
@@ -328,7 +353,8 @@ export function DashboardPage() {
         </div>
 
         <p className="mt-4 text-xs leading-relaxed text-studio-400">
-          Rencana berikutnya, FASE 8 sampai 10: hybrid worker, sistem lisensi, dan rilis.
+          Semua fase 0–10 selesai. Desktop native Tauri, Docker Compose, dan YouTube OAuth nyata
+          tetap perlu verifikasi di mesin yang mendukung.
         </p>
       </section>
     </div>

@@ -1065,9 +1065,9 @@ export function ProjectEditor({
         <FolderOpen className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" aria-hidden />
         <p className="text-xs leading-relaxed text-studio-300">
           Semua data di halaman ini berasal dari backend <code className="text-sky-300">/api/v1</code>.
-          Proyek tersimpan di database workspace lokal. Autentikasi dan isolasi akun penuh baru
-          dibangun pada FASE 9; header <code className="text-sky-300">X-Organization-Id</code> sudah
-          memisahkan data antarorganisasi di API.
+          Proyek tersimpan di database workspace. Autentikasi Bearer dan isolasi organisasi aktif;
+          header <code className="text-sky-300">X-Organization-Id</code> hanya boleh menunjuk
+          organisasi tempat pengguna menjadi anggota.
         </p>
       </div>
     </div>

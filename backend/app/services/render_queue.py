@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 from collections.abc import Callable
@@ -36,8 +37,13 @@ def _worker() -> None:
                 _resolved_settings(),
                 session_factory=_resolved_session_factory(),
             )
-        except Exception:  # pragma: no cover - defensive
-            pass
+        except Exception as exc:  # pragma: no cover - defensive
+            with contextlib.suppress(Exception):
+                render_service.mark_job_failed(
+                    job_id,
+                    f"Worker render error: {exc}",
+                    session_factory=_resolved_session_factory(),
+                )
         finally:
             _job_queue.task_done()
 

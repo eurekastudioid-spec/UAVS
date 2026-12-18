@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    description="Backend API untuk produksi video otomatis. PHASE 9: Auth, Lisensi, Admin.",
+    description="Backend API untuk produksi video otomatis. PHASE 10: Integrasi Penuh dan Rilis.",
     version=settings.app_version,
     docs_url="/docs",
     redoc_url=None,

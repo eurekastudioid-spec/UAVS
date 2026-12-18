@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import threading
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,27 @@ from app.services import visual as visual_service
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 GAP_EPSILON = 0.001
+RESOLUTIONS: dict[str, tuple[int, int]] = {
+    "720p": (1280, 720),
+    "1080p": (1920, 1080),
+    "1440p": (2560, 1440),
+    "2160p": (3840, 2160),
+}
+ENCODER_FAMILIES: dict[str, dict[str, str]] = {
+    "h264": {
+        "cpu": "libx264",
+        "nvenc": "h264_nvenc",
+        "qsv": "h264_qsv",
+        "amf": "h264_amf",
+    },
+    "h265": {
+        "cpu": "libx265",
+        "nvenc": "hevc_nvenc",
+        "qsv": "hevc_qsv",
+        "amf": "hevc_amf",
+    },
+}
+GPU_ENCODER_PREFERENCE = ("nvenc", "qsv", "amf")
 CANCELLED: set[str] = set()
 _PROCESSES: dict[str, subprocess.Popen[str]] = {}
 _LOCK = threading.Lock()
@@ -195,12 +217,22 @@ def _segments(db: Session, project: Project) -> list[dict[str, Any]]:
             db.scalars(select(TimelineClip).where(TimelineClip.track_id == visual_track.id)).all(),
             key=lambda item: (item.start_seconds, item.position),
         )
+    # Fetch every referenced asset in one query instead of one query per clip.
+    asset_ids = {
+        clip.asset_id for clip in [*audio_clips, *visual_clips] if clip.asset_id is not None
+    }
+    assets: dict[str, Asset] = {}
+    if asset_ids:
+        assets = {
+            asset.id: asset
+            for asset in db.scalars(select(Asset).where(Asset.id.in_(asset_ids))).all()
+        }
     segments: list[dict[str, Any]] = []
     cursor = 0.0
     for audio_clip in audio_clips:
         if audio_clip.asset_id is None:
             continue
-        audio_asset = db.get(Asset, audio_clip.asset_id)
+        audio_asset = assets.get(audio_clip.asset_id)
         if audio_asset is None:
             continue
         duration = float(audio_clip.duration_seconds or 0.0)
@@ -210,8 +242,9 @@ def _segments(db: Session, project: Project) -> list[dict[str, Any]]:
         visual_clip = _visual_for(start, visual_clips)
         visual_path = None
         visual_in_point = 0.0
+        visual_asset = None
         if visual_clip is not None and visual_clip.asset_id:
-            visual_asset = db.get(Asset, visual_clip.asset_id)
+            visual_asset = assets.get(visual_clip.asset_id)
             if visual_asset is not None:
                 visual_path = _asset_path(visual_asset)
                 visual_in_point = float(visual_clip.in_point_seconds or 0.0) + max(
@@ -235,38 +268,75 @@ def _segments(db: Session, project: Project) -> list[dict[str, Any]]:
     return segments
 
 
-def detect_video_encoder(ffmpeg: str) -> str:
-    result = subprocess.run([ffmpeg, "-encoders"], capture_output=True, text=True, check=False)
-    output = (result.stdout or "") + (result.stderr or "")
-    candidates = ("h264_nvenc", "h264_qsv", "h264_amf", "libx264")
-    for candidate in candidates:
-        if candidate not in output:
-            continue
-        probe = subprocess.run(
-            [
-                ffmpeg,
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=black:s=64x64:d=0.1:r=30",
-                "-frames:v",
-                "1",
-                "-c:v",
-                candidate,
-                "-f",
-                "null",
-                "-",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if probe.returncode == 0:
+def _positive_int(value: object, default: int) -> int:
+    try:
+        parsed = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def normalize_codec(value: object) -> str:
+    return "h265" if str(value or "").lower() in {"h265", "hevc"} else "h264"
+
+
+def encoder_candidates(preferred: object, codec: object) -> tuple[str, ...]:
+    """Return encoders to try in order, always ending with the CPU encoder."""
+    family = ENCODER_FAMILIES[normalize_codec(codec)]
+    cpu = family["cpu"]
+    choice = str(preferred or "auto").strip().lower()
+    if choice == "auto":
+        ordered = [family[name] for name in GPU_ENCODER_PREFERENCE]
+    elif choice in family and choice != "cpu":
+        ordered = [family[choice]]
+    else:
+        return (cpu,)
+    ordered.append(cpu)
+    return tuple(dict.fromkeys(ordered))
+
+
+@lru_cache(maxsize=32)
+def _probe_encoder(ffmpeg: str, candidate: str) -> bool:
+    """Return True when FFmpeg can encode one test frame with the encoder."""
+    if candidate == "libx264":
+        return True
+    listing = subprocess.run([ffmpeg, "-encoders"], capture_output=True, text=True, check=False)
+    output = (listing.stdout or "") + (listing.stderr or "")
+    if candidate not in output:
+        return False
+    probe = subprocess.run(
+        [
+            ffmpeg,
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=black:s=64x64:d=0.1:r=30",
+            "-frames:v",
+            "1",
+            "-c:v",
+            candidate,
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return probe.returncode == 0
+
+
+def detect_video_encoder(ffmpeg: str, preferred: object = "auto", codec: object = "h264") -> str:
+    """Pick the first usable encoder for the requested preference, else CPU."""
+    for candidate in encoder_candidates(preferred, codec):
+        if _probe_encoder(ffmpeg, candidate):
             return candidate
-    return "libx264"
+    raise RenderServiceError(
+        f"Tidak ada encoder video yang tersedia untuk codec {normalize_codec(codec)}."
+    )
 
 
 def build_command(
@@ -282,6 +352,12 @@ def build_command(
     visual = visual_settings or {}
     width = int(settings_payload.get("width", 1920))
     height = int(settings_payload.get("height", 1080))
+    try:
+        fps = max(1, min(120, int(settings_payload.get("fps", 30) or 30)))
+    except (TypeError, ValueError):
+        fps = 30
+    video_bitrate = _positive_int(settings_payload.get("bitrateKbps"), 10_000)
+    audio_bitrate = _positive_int(settings_payload.get("audioBitrateKbps"), 192)
 
     loop_videos = bool(visual.get("loopVideos", False))
     args: list[str] = [ffmpeg, "-y", "-hide_banner", "-loglevel", "info"]
@@ -301,7 +377,7 @@ def build_command(
                 "-t",
                 f"{gap:.3f}",
                 "-i",
-                f"color=c=black:s={width}x{height}:r=30",
+                f"color=c=black:s={width}x{height}:r={fps}",
             ]
             visual_slots.append((input_index, True, gap))
             input_index += 1
@@ -337,7 +413,7 @@ def build_command(
         chain = (
             "setsar=1,fps=30,format=yuv420p"
             if is_gap
-            else build_visual_chain(visual, width, height, duration)
+            else build_visual_chain(visual, width, height, duration, fps)
         )
         filters.append(f"[{video_index}:v]{chain}[v{index}]")
     for index, (audio_index, _is_gap, duration) in enumerate(audio_slots):
@@ -357,6 +433,7 @@ def build_command(
             float(visual.get("visualizerOpacity", 0.7)),
             width,
             height,
+            fps,
         )
         y = visualizer_y(str(visual.get("visualizerPosition", "bottom")), height, viz_height)
         filters.append(f"[aviz]{viz_chain}[viz]")
@@ -377,10 +454,12 @@ def build_command(
         audio_map,
         "-c:v",
         encoder,
+        "-b:v",
+        f"{video_bitrate}k",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        f"{audio_bitrate}k",
         "-shortest",
         str(output_path),
     ]
@@ -403,6 +482,66 @@ def _add_log(job_id: str, level: str, message: str, session_factory=SessionLocal
         db.commit()
 
 
+def _fail_job(job_id: str, error: str, session_factory=SessionLocal) -> None:
+    _update_job(
+        job_id,
+        session_factory=session_factory,
+        status="failed",
+        error=error[:2000],
+        completed_at=datetime.now(UTC),
+    )
+    _add_log(job_id, "error", error[:2000], session_factory=session_factory)
+
+
+def _execute_ffmpeg(
+    job_id: str,
+    command: list[str],
+    total_duration: float,
+    session_factory=SessionLocal,
+) -> tuple[str, str]:
+    """Run one FFmpeg attempt. Return (status, error tail) with status ok/failed/cancelled."""
+    proc = subprocess.Popen(
+        command,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    with _LOCK:
+        _PROCESSES[job_id] = proc
+
+    cancelled = False
+    stderr_lines: list[str] = []
+    time_pattern = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
+    line_count = 0
+    assert proc.stderr is not None
+    try:
+        for line in proc.stderr:
+            if job_id in CANCELLED:
+                cancelled = True
+                proc.terminate()
+                break
+            stderr_lines.append(line)
+            match = time_pattern.search(line)
+            if match and total_duration > 0:
+                hours, minutes, seconds = match.groups()
+                current = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+                progress = min(99.0, (current / total_duration) * 100.0)
+                line_count += 1
+                if line_count % 5 == 0:
+                    _update_job(job_id, session_factory=session_factory, progress=progress)
+        proc.wait()
+    finally:
+        with _LOCK:
+            _PROCESSES.pop(job_id, None)
+
+    if cancelled or job_id in CANCELLED:
+        return "cancelled", ""
+    if proc.returncode != 0:
+        tail = "".join(stderr_lines[-20:]).strip() or "FFmpeg gagal."
+        return "failed", tail
+    return "ok", ""
+
+
 def process_render_job(job_id: str, settings: Settings, session_factory=SessionLocal) -> None:
     with session_factory() as db:
         job = db.get(RenderJob, job_id)
@@ -418,8 +557,7 @@ def process_render_job(job_id: str, settings: Settings, session_factory=SessionL
         db.commit()
 
     if not segments:
-        _update_job(job_id, session_factory=session_factory, status="failed", error="Timeline kosong; tidak ada yang dirender.", completed_at=datetime.now(UTC))
-        _add_log(job_id, "error", "Timeline kosong.", session_factory=session_factory)
+        _fail_job(job_id, "Timeline kosong; tidak ada yang dirender.", session_factory=session_factory)
         return
 
     ffmpeg = settings.ffmpeg_path or "ffmpeg"
@@ -433,72 +571,88 @@ def process_render_job(job_id: str, settings: Settings, session_factory=SessionL
     output_dir = settings.render_output_dir / (project.id if project else "unknown") / job_id
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{job_id}.mp4"
-    encoder = detect_video_encoder(ffmpeg)
+    codec = normalize_codec(job_settings.get("videoCodec", "h264"))
     try:
-        command = build_command(segments, output_path, job_settings, ffmpeg, encoder, visual_settings)
+        encoder = detect_video_encoder(ffmpeg, job_settings.get("encoder", "auto"), codec)
     except RenderServiceError as exc:
-        _update_job(job_id, session_factory=session_factory, status="failed", error=str(exc), completed_at=datetime.now(UTC))
-        _add_log(job_id, "error", str(exc), session_factory=session_factory)
+        _fail_job(job_id, str(exc), session_factory=session_factory)
         return
+    cpu_encoder = ENCODER_FAMILIES[codec]["cpu"]
+    attempts = [encoder]
+    if encoder != cpu_encoder:
+        attempts.append(cpu_encoder)
 
     total_duration = sum(segment["duration"] for segment in segments)
-    _add_log(job_id, "info", f"Mulai render dengan encoder {encoder}.", session_factory=session_factory)
     _update_job(job_id, session_factory=session_factory, output_path=str(output_path))
 
-    proc = subprocess.Popen(
-        command,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    with _LOCK:
-        _PROCESSES[job_id] = proc
+    for index, active_encoder in enumerate(attempts):
+        try:
+            command = build_command(
+                segments, output_path, job_settings, ffmpeg, active_encoder, visual_settings
+            )
+        except RenderServiceError as exc:
+            _fail_job(job_id, str(exc), session_factory=session_factory)
+            return
+        if index == 0:
+            _add_log(job_id, "info", f"Mulai render dengan encoder {active_encoder}.", session_factory=session_factory)
+        else:
+            _add_log(job_id, "info", f"Mencoba ulang dengan encoder {active_encoder}.", session_factory=session_factory)
 
-    cancelled = False
-    stderr_lines: list[str] = []
-    time_pattern = re.compile(r"time=(\d+):(\d+):(\d+(?:\.\d+)?)")
-    line_count = 0
-    assert proc.stderr is not None
-    for line in proc.stderr:
-        if job_id in CANCELLED:
-            cancelled = True
-            proc.terminate()
-            break
-        stderr_lines.append(line)
-        match = time_pattern.search(line)
-        if match and total_duration > 0:
-            hours, minutes, seconds = match.groups()
-            current = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
-            progress = min(99.0, (current / total_duration) * 100.0)
-            line_count += 1
-            if line_count % 5 == 0:
-                _update_job(job_id, session_factory=session_factory, progress=progress)
-    proc.wait()
-    with _LOCK:
-        _PROCESSES.pop(job_id, None)
+        status_text, tail = _execute_ffmpeg(job_id, command, total_duration, session_factory)
 
-    if job_id in CANCELLED or cancelled:
-        CANCELLED.discard(job_id)
-        _update_job(job_id, session_factory=session_factory, status="cancelled", progress=0.0, completed_at=datetime.now(UTC))
-        _add_log(job_id, "info", "Render dibatalkan.", session_factory=session_factory)
-        with _LOCK:
-            if output_path.exists():
-                output_path.unlink(missing_ok=True)
+        if status_text == "cancelled":
+            CANCELLED.discard(job_id)
+            _update_job(job_id, session_factory=session_factory, status="cancelled", progress=0.0, completed_at=datetime.now(UTC))
+            _add_log(job_id, "info", "Render dibatalkan.", session_factory=session_factory)
+            with _LOCK:
+                if output_path.exists():
+                    output_path.unlink(missing_ok=True)
+            return
+
+        if status_text == "failed":
+            if index + 1 < len(attempts):
+                next_encoder = attempts[index + 1]
+                _add_log(
+                    job_id,
+                    "warning",
+                    f"Encoder {active_encoder} gagal; fallback ke {next_encoder}.",
+                    session_factory=session_factory,
+                )
+                continue
+            _fail_job(job_id, tail or "FFmpeg gagal.", session_factory=session_factory)
+            return
+
+        if not output_path.is_file() or output_path.stat().st_size <= 0:
+            if index + 1 < len(attempts):
+                _add_log(
+                    job_id,
+                    "warning",
+                    f"Encoder {active_encoder} tidak menghasilkan file; fallback ke {attempts[index + 1]}.",
+                    session_factory=session_factory,
+                )
+                continue
+            _fail_job(job_id, "File output tidak valid.", session_factory=session_factory)
+            return
+
+        _update_job(job_id, session_factory=session_factory, status="completed", progress=100.0, completed_at=datetime.now(UTC))
+        _add_log(job_id, "info", "Render selesai.", session_factory=session_factory)
         return
 
-    if proc.returncode != 0:
-        tail = "".join(stderr_lines[-20:]).strip() or "FFmpeg gagal."
-        _update_job(job_id, session_factory=session_factory, status="failed", error=tail, completed_at=datetime.now(UTC))
-        _add_log(job_id, "error", tail, session_factory=session_factory)
-        return
 
-    if not output_path.is_file() or output_path.stat().st_size <= 0:
-        _update_job(job_id, session_factory=session_factory, status="failed", error="File output tidak valid.", completed_at=datetime.now(UTC))
-        _add_log(job_id, "error", "File output tidak valid.", session_factory=session_factory)
-        return
-
-    _update_job(job_id, session_factory=session_factory, status="completed", progress=100.0, completed_at=datetime.now(UTC))
-    _add_log(job_id, "info", "Render selesai.", session_factory=session_factory)
+def project_render_defaults(db: Session, project: Project) -> dict[str, Any]:
+    """Render settings from the project's current config, used as job defaults."""
+    config, _updated_at = project_service._config_for_project(db, project)
+    render = config.render
+    width, height = RESOLUTIONS.get(render.resolution, RESOLUTIONS["1080p"])
+    return {
+        "width": width,
+        "height": height,
+        "fps": render.fps,
+        "videoCodec": render.videoCodec,
+        "encoder": render.encoder,
+        "bitrateKbps": render.bitrateKbps,
+        "audioBitrateKbps": render.audioBitrateKbps,
+    }
 
 
 def create_render_job(db: Session, organization: Organization, project: Project, payload: RenderJobCreate, settings: Settings) -> RenderJob:
@@ -506,7 +660,7 @@ def create_render_job(db: Session, organization: Organization, project: Project,
     if not segments:
         raise RenderServiceError("Timeline kosong; buat timeline terlebih dahulu.")
     mode = payload.mode or "L4"
-    settings_payload = dict(payload.settings or {})
+    settings_payload = {**project_render_defaults(db, project), **dict(payload.settings or {})}
     if payload.name:
         settings_payload["name"] = payload.name
 
@@ -609,7 +763,8 @@ def get_render_spec(
     output_dir = settings.render_output_dir / project.id / job.id
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{job.id}.mp4"
-    encoder = detect_video_encoder(ffmpeg)
+    codec = normalize_codec(job_settings.get("videoCodec", "h264"))
+    encoder = detect_video_encoder(ffmpeg, job_settings.get("encoder", "auto"), codec)
     command = build_command(segments, output_path, job_settings, ffmpeg, encoder, visual_settings)
     total_duration = sum(float(segment["duration"]) for segment in segments)
     # Collect unique assets so the desktop agent can download them locally.
@@ -642,6 +797,11 @@ def get_render_spec(
 
 def list_render_jobs(db: Session, project: Project) -> list[RenderJob]:
     return list(db.scalars(select(RenderJob).where(RenderJob.project_id == project.id).order_by(RenderJob.created_at.desc())).all())
+
+
+def mark_job_failed(job_id: str, error: str, session_factory=SessionLocal) -> None:
+    """Mark a job failed when the worker hits an unexpected error."""
+    _fail_job(job_id, error, session_factory=session_factory)
 
 
 def get_render_job(db: Session, project: Project, job_id: str) -> RenderJob:

@@ -27,13 +27,18 @@ def _clamp(value: float, low: float, high: float) -> float:
 
 
 def build_camera_filter(
-    motion: str, strength: float, width: int, height: int, duration: float
+    motion: str,
+    strength: float,
+    width: int,
+    height: int,
+    duration: float,
+    fps: int = FPS,
 ) -> str:
     """Return a zoompan filter for a camera motion, or an empty string."""
     if motion not in CAMERA_MOTIONS or motion == "none":
         return ""
     zoom = _clamp(strength, 1.0, 2.0)
-    frames = max(1, round(max(duration, 0.04) * FPS))
+    frames = max(1, round(max(duration, 0.04) * fps))
     progress = f"min(1,on/{frames})"
     inverse = f"(1-{progress})"
 
@@ -68,7 +73,7 @@ def build_camera_filter(
 
     return (
         f"zoompan=z='{zexpr}':x='{xexpr}':y='{yexpr}':"
-        f"d=1:s={width}x{height}:fps={FPS}"
+        f"d=1:s={width}x{height}:fps={fps}"
     )
 
 
@@ -83,13 +88,15 @@ def build_color_filter(brightness: float, contrast: float, saturation: float) ->
     )
 
 
-def build_visual_chain(settings: dict[str, Any], width: int, height: int, duration: float) -> str:
+def build_visual_chain(
+    settings: dict[str, Any], width: int, height: int, duration: float, fps: int = FPS
+) -> str:
     """Return the per-segment filter chain before concat."""
     filters = [
         f"scale={width}:{height}:force_original_aspect_ratio=decrease",
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2",
         "setsar=1",
-        f"fps={FPS}",
+        f"fps={fps}",
     ]
 
     camera = build_camera_filter(
@@ -98,6 +105,7 @@ def build_visual_chain(settings: dict[str, Any], width: int, height: int, durati
         width,
         height,
         duration,
+        fps,
     )
     if camera:
         filters.append(camera)
@@ -137,6 +145,7 @@ def build_visualizer_source(
     opacity: float,
     width: int,
     height: int,
+    fps: int = FPS,
 ) -> tuple[str, int]:
     """Return the visualizer filter chain and its overlay y position.
 
@@ -153,7 +162,7 @@ def build_visualizer_source(
             "color=intensity:scale=log"
         )
     else:
-        source = f"showwaves=s={width}x{viz_height}:mode=cline:colors=0x{rgb}:rate={FPS}"
+        source = f"showwaves=s={width}x{viz_height}:mode=cline:colors=0x{rgb}:rate={fps}"
 
     alpha = _clamp(opacity, 0.0, 1.0)
     chain = (

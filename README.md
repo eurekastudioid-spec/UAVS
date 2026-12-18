@@ -3,11 +3,10 @@
 Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja dengan file lokal,
 **web app** untuk manajemen, dan **backend API** sebagai jembatan keduanya.
 
-> **Status saat ini: PHASE 9 selesai (Lisensi, Autentikasi, Admin, Deployment).**
+> **Status saat ini: PHASE 10 selesai (Integrasi Penuh, Perbaikan Bug, Optimasi, Rilis).**
 > Audio Engine, Playlist Manager, Timeline Planner L1–L4, Render Queue, visual efek, editor
 > lirik dan timeline, YouTube Agent, Hybrid Worker, serta sistem akun dan lisensi sudah aktif.
-> Rilis akhir (integrasi penuh dan optimasi) dijadwalkan pada FASE 10. Lihat
-> [docs/phase-9.md](docs/phase-9.md) untuk rincian fase terakhir.
+> Lihat [docs/phase-10.md](docs/phase-10.md) untuk rincian integrasi dan batasan rilis.
 
 ![Project Manager](docs/screenshots/project-manager-1440.png)
 
@@ -126,6 +125,19 @@ Software produksi video dan otomatisasi YouTube: **desktop agent** untuk bekerja
 - CLI superadmin (`python -m app.cli create-admin`), API `/api/v1/admin/*`, dan Admin Dashboard di
   `apps/admin` (`npm run dev:admin`) untuk organisasi, lisensi, pengguna, perangkat, dan audit log.
 - Detail, batasan, dan langkah deployment: [docs/phase-9.md](docs/phase-9.md).
+
+**PHASE 10 — Integrasi Penuh, Perbaikan Bug, Optimasi, Rilis**
+
+- Render job memakai seluruh konfigurasi render proyek (`resolution`, `fps`, `videoCodec`,
+  `encoder`, bitrate) dengan override dari payload; Render Queue web memuat resolusi dan mode awal
+  dari konfigurasi proyek.
+- Encoder GPU dipilih sesuai preferensi dan otomatis fallback ke encoder CPU bila gagal saat
+  encode; fallback dicatat di log job. Probe encoder di-cache per path FFmpeg.
+- Error tak terduga di worker render menandai job `failed` dengan pesan, bukan tertinggal di
+  `running`. Query aset timeline digabung menjadi satu query.
+- Tes integrasi baru: render nyata L1–L4, default konfigurasi proyek, urutan/pemilihan encoder,
+  fallback GPU ke CPU, kegagalan worker, dan alur akun penuh sampai logout.
+- Detail, checklist acceptance test, dan batasan: [docs/phase-10.md](docs/phase-10.md).
 
 ## Prasyarat
 
@@ -447,7 +459,7 @@ npm run typecheck
 npm run build
 ```
 
-Hasil terakhir (PHASE 9): 78 tes backend lulus, 28 tes JavaScript lulus, Ruff bersih, typecheck
-lulus, build web/admin/desktop UI lulus, dan CLI `create-admin` diuji terhadap database bermigrasi.
-Rincian dan batasan ada di [docs/phase-9.md](docs/phase-9.md). Dokumen arsitektur ada di
-[docs/architecture.md](docs/architecture.md).
+Hasil terakhir (PHASE 10): 86 tes backend lulus, 29 tes JavaScript lulus, Ruff bersih, typecheck
+lulus, build web/admin/desktop UI lulus, CLI `create-admin` diuji terhadap database bermigrasi,
+dan smoke test browser memuat Dashboard serta Render Queue nyata. Rincian dan batasan ada di
+[docs/phase-10.md](docs/phase-10.md). Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).

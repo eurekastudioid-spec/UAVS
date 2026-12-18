@@ -24,6 +24,13 @@ interface ProjectListResponse {
   total: number;
 }
 
+interface ProjectDetailResponse {
+  config: {
+    render: { resolution: string };
+    playlist: { mode: string };
+  };
+}
+
 interface RenderJob {
   id: string;
   mode: string;
@@ -150,7 +157,26 @@ export function RenderQueuePage() {
     setSelectedJobId("");
     setLogs([]);
     void loadJobs(projectId);
-  }, [projectId]);
+    if (!projectId) return;
+    let cancelled = false;
+    fetchJson<ProjectDetailResponse>(apiBaseUrl, `/projects/${projectId}`)
+      .then((detail) => {
+        if (cancelled) return;
+        const configured = RESOLUTIONS.find(
+          (item) => item.label === detail.config.render.resolution,
+        );
+        if (configured) {
+          setResolution(configured.label);
+        }
+        setJobMode(detail.config.playlist.mode);
+      })
+      .catch(() => {
+        // Keep the current form values when project config cannot be loaded.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, projectId]);
 
   useEffect(() => {
     if (!projectId || !hasActiveJobs) return;
