@@ -76,7 +76,7 @@ Docker Compose belum dijalankan di lingkungan ini.
   `python -m app.cli create-admin --email admin@example.com --password "rahasia123" --name Admin`.
   Perintah ini juga membuat organisasi `Administrasi` dengan lisensi Enterprise sehingga akun bisa
   login dan memakai web. Email yang sudah ada akan dipromosikan menjadi superadmin.
-- Audit log mencatat `auth.registered`, `auth.login`, `license.created`, `license.activated`,
+- Audit log mencatat `auth.registered`, `auth.login`, `auth.logout`, `license.created`, `license.activated`,
   `admin.license.updated`, `admin.user.updated`, `device.registered`.
 
 ### Web dan Admin Dashboard

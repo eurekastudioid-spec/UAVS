@@ -53,7 +53,7 @@ def _sign(signing_input: bytes, secret: str) -> bytes:
 
 
 def create_access_token(
-    subject: str, secret: str, ttl_hours: int, token_version: int = 0
+    subject: str, secret: str, ttl_hours: int, *, token_version: int
 ) -> tuple[str, int]:
     """Return a signed compact token and its lifetime in seconds."""
     now = int(time.time())

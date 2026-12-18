@@ -55,9 +55,12 @@ def test_upgrade_check_and_downgrade(tmp_path: Path) -> None:
 
     engine = create_engine(url)
     try:
-        tables = set(inspect(engine).get_table_names())
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
         assert tables >= REQUIRED_TABLES
         assert "alembic_version" in tables
+        user_columns = {column["name"] for column in inspector.get_columns("users")}
+        assert "token_version" in user_columns
     finally:
         engine.dispose()
 

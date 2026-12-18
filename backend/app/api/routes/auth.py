@@ -1,4 +1,4 @@
-"""Authentication endpoints: register, login, and current account."""
+"""Authentication endpoints: register, login, logout, and current account."""
 
 from __future__ import annotations
 

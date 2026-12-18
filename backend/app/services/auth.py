@@ -155,7 +155,7 @@ def issue_token(user: User, settings: Settings) -> tuple[str, int]:
     )
 
 
-def revoke_tokens(db: Session, user: User) -> int:
+def revoke_tokens(db: Session, user: User) -> None:
     """Invalidate every existing token for the user by increasing the token version."""
     user.token_version = (user.token_version or 0) + 1
     memberships = list(db.scalars(select(Membership).where(Membership.user_id == user.id)).all())
@@ -171,4 +171,3 @@ def revoke_tokens(db: Session, user: User) -> int:
     )
     db.commit()
     db.refresh(user)
-    return user.token_version

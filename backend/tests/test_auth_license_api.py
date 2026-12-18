@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.security import hash_password
-from app.models.identity import License, Membership, Organization, User
+from app.models.identity import AuditLog, License, Membership, Organization, User
 
 
 def _register(client: TestClient, email: str, org: str = "Studio A") -> dict:
@@ -144,7 +145,9 @@ def test_auth_is_enforced_outside_development_and_test(
     assert client.get("/api/v1/projects").status_code == 200
 
 
-def test_logout_revokes_existing_tokens_immediately(client: TestClient) -> None:
+def test_logout_revokes_existing_tokens_immediately(
+    client: TestClient, db_session: Session
+) -> None:
     registered = _register(client, "logout@studio.test", "Studio Logout")
     first_token = registered["token"]
     second_login = client.post(
@@ -161,6 +164,11 @@ def test_logout_revokes_existing_tokens_immediately(client: TestClient) -> None:
 
     logout = client.post("/api/v1/auth/logout", headers=_auth(first_token))
     assert logout.status_code == 204
+    logout_audit = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "auth.logout")
+    ).all()
+    assert len(logout_audit) == 1
+    assert logout_audit[0].details == {"tokenVersion": 1}
 
     # Every token issued before logout stops working, including other sessions.
     for old_token in (first_token, second_token):
