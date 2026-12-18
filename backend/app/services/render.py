@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import shutil
 import subprocess
@@ -121,6 +122,28 @@ def validate_render_output(path: Path, settings: Settings) -> dict[str, Any]:
         "width": video.get("width"),
         "height": video.get("height"),
     }
+
+
+logger = logging.getLogger(__name__)
+
+
+def cleanup_stale_upload_parts(settings: Settings) -> int:
+    """Remove leftover .part upload files under the render output folder."""
+    root = settings.render_output_dir
+    if not root.exists():
+        return 0
+    removed = 0
+    for path in root.rglob("*.part"):
+        if not path.is_file():
+            continue
+        try:
+            path.unlink()
+            removed += 1
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning("Gagal menghapus file upload sisa %s: %s", path, exc)
+    return removed
 
 
 def _audit(db: Session, organization: Organization, action: str, entity_type: str, entity_id: str, details: dict | None = None) -> None:

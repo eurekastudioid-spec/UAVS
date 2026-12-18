@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.router import api_router
 from app.core.config import get_settings
-from app.services import render_queue, youtube_queue
+from app.services import render, render_queue, youtube_queue
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -19,6 +19,9 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    removed = render.cleanup_stale_upload_parts(settings)
+    if removed:
+        logging.getLogger(__name__).info("Removed %d leftover upload part files.", removed)
     render_queue.start_worker()
     youtube_queue.start_worker()
     yield

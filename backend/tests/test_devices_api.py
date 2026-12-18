@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.models.render import RenderJob
+from app.services import render as render_service
 
 
 def _fake_ffprobe(tmp_path: Path) -> Path:
@@ -244,6 +245,33 @@ def test_command_output_upload_rejects_invalid_video(
     db_session.expire_all()
     job = db_session.get(RenderJob, job_id)
     assert job is not None and job.output_path is None
+
+
+def test_cleanup_stale_upload_parts(test_settings: Settings) -> None:
+    output_dir = test_settings.render_output_dir / "proyek-1" / "job-1"
+    output_dir.mkdir(parents=True)
+    stale = output_dir / "job-1.deadbeef.part"
+    stale.write_bytes(b"partial")
+    keep = output_dir / "job-1.mp4"
+    keep.write_bytes(b"done")
+    other = test_settings.render_output_dir / "catatan.txt"
+    other.write_text("x", encoding="utf-8")
+
+    assert render_service.cleanup_stale_upload_parts(test_settings) == 1
+    assert not stale.exists()
+    assert keep.read_bytes() == b"done"
+    assert other.read_text(encoding="utf-8") == "x"
+
+    assert render_service.cleanup_stale_upload_parts(test_settings) == 0
+
+    missing = Settings(
+        render_output_dir=test_settings.render_output_dir / "tidak-ada",
+        google_oauth_client_id="test-client-id",
+        google_oauth_client_secret="test-client-secret",
+        google_oauth_redirect_uri="http://testserver/api/v1/youtube/oauth/callback",
+        youtube_token_key="test-token-key",
+    )
+    assert render_service.cleanup_stale_upload_parts(missing) == 0
 
 
 def test_command_output_upload_requires_ffprobe(

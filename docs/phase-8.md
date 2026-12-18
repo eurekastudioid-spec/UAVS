@@ -24,6 +24,7 @@ Status: backend foundation plus outbound desktop connection and render-job dispa
 - Desktop mengunduh aset lewat perintah Tauri `download_file` yang menulis ke disk per chunk; file tidak lagi dimuat seluruhnya ke memori.
 - Backend menulis body upload ke file `.part`, membatasi ukuran dengan `RENDER_OUTPUT_MAX_BYTES` (default 2 GiB, HTTP 413 bila lewat), memvalidasi hasil dengan FFprobe (HTTP 422 bila bukan video valid, 503 bila FFprobe tidak tersedia), lalu memindahkan file ke path akhir.
 - Upload ulang untuk perintah atau render job yang sudah selesai ditolak dengan HTTP 409; upload ganda yang berjalan bersamaan juga ditolak 409. Batas ukuran juga dikirim di render-spec (`maxOutputBytes`) agar desktop menolak file besar sebelum mengunggah.
+- Saat server mulai, semua file `.part` sisa upload di folder output render dihapus. File hasil final (`.mp4`) dan file lain tidak disentuh.
 
 ## Batasan
 - Desktop agent mengeksekusi perintah render dengan FFmpeg lokal melalui perintah Tauri `run_ffmpeg`, memuat spesifikasi render dari backend, dan melaporkan progres nyata; perintah lain yang belum didukung tetap dilaporkan gagal.
@@ -32,3 +33,4 @@ Status: backend foundation plus outbound desktop connection and render-job dispa
 - Desktop native dan build Tauri belum diuji di lingkungan ini.
 - File output tetap tersimpan di folder temp desktop sampai dibersihkan; backend menyimpan salinan server sebagai sumber hasil.
 - Validasi output butuh FFprobe. Cari lewat `FFPROBE_PATH`, lalu file `ffprobe` di samping `FFMPEG_PATH`, lalu `ffprobe` di `PATH`. Binary `imageio-ffmpeg` hanya berisi FFmpeg; tanpa FFprobe upload akan ditolak dengan HTTP 503.
+- Pembersihan `.part` saat mulai menghapus semua file `.part` di folder output. Pada deployment dengan beberapa worker, worker yang baru mulai dapat menghapus upload yang sedang berjalan di worker lain. Untuk saat ini backend berjalan dengan satu proses.
