@@ -142,11 +142,19 @@ export function AuthPanel() {
     }
   }
 
-  function handleLogout() {
-    setAuthToken(null);
-    setMe(null);
-    setError(null);
-    setNotice("Keluar dari akun.");
+  async function handleLogout() {
+    setBusy(true);
+    try {
+      await api.logout();
+    } catch {
+      // The local token is still cleared when the server cannot be reached.
+    } finally {
+      setAuthToken(null);
+      setMe(null);
+      setError(null);
+      setNotice("Keluar dari akun.");
+      setBusy(false);
+    }
   }
 
   return (
@@ -319,7 +327,12 @@ export function AuthPanel() {
                 <KeyRound className="h-4 w-4" aria-hidden />
                 Aktifkan
               </Button>
-              <Button type="button" variant="secondary" onClick={handleLogout}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void handleLogout()}
+                disabled={busy}
+              >
                 <LogOut className="h-4 w-4" aria-hidden />
                 Keluar
               </Button>

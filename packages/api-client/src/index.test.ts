@@ -422,4 +422,21 @@ describe("StudioApiClient auth", () => {
 
     client.setAccessToken(null);
   });
+
+  it("calls the logout endpoint with the bearer token and accepts 204", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 204 }));
+    const client = new StudioApiClient({ fetchImpl: fetchMock as unknown as typeof fetch });
+    client.setAccessToken("tok-logout");
+
+    await expect(client.logout()).resolves.toBeUndefined();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("/api/v1/auth/logout");
+    expect(init.method).toBe("POST");
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer tok-logout");
+    client.setAccessToken(null);
+  });
 });

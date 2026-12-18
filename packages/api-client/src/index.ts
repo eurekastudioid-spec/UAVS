@@ -1008,6 +1008,10 @@ export class StudioApiClient {
     return parseAuthMe(await this.request<unknown>("/auth/me", { method: "GET", signal }));
   }
 
+  async logout(signal?: AbortSignal): Promise<void> {
+    await this.request<void>("/auth/logout", { method: "POST", signal });
+  }
+
   async getCurrentLicense(signal?: AbortSignal): Promise<LicenseSummary> {
     const payload = await this.request<unknown>("/licenses/current", { method: "GET", signal });
     return parseLicenseSummary(payload);

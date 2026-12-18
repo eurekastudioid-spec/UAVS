@@ -13,9 +13,12 @@ Docker Compose belum dijalankan di lingkungan ini.
   - `POST /auth/login` — email dan kata sandi; mengembalikan token Bearer, organisasi, dan ringkasan
     lisensi.
   - `GET /auth/me` — pengguna, organisasi aktif, daftar organisasi, dan lisensi.
+  - `POST /auth/logout` — mencabut semua token pengguna (HTTP 204).
 - Kata sandi di-hash dengan PBKDF2-HMAC-SHA256 (390.000 iterasi, salt acak 16 byte), bukan plaintext.
 - Token akses ditandatangani HMAC-SHA256 (`AUTH_SECRET`), berlaku `AUTH_TOKEN_TTL_HOURS` (default
-  24 jam). Token berisi `sub`, `iat`, `exp`; tidak ada secret di frontend.
+  24 jam). Token berisi `sub`, `iat`, `exp`, dan `ver` (versi token pengguna). Saat logout,
+  `users.token_version` dinaikkan sehingga semua token versi lama langsung ditolak HTTP 401,
+  termasuk token dari sesi lain. Tidak ada secret di frontend.
 - `Authorization: Bearer <token>` memisahkan data antarorganisasi. `X-Organization-Id` hanya boleh
   menunjuk organisasi tempat pengguna menjadi anggota (selain itu HTTP 403).
 - Autentikasi selalu diwajibkan di luar `APP_ENV=development` dan `APP_ENV=test`. Pada
@@ -102,15 +105,16 @@ Docker Compose belum dijalankan di lingkungan ini.
 ## Pengujian
 - `backend/tests/test_auth_license_api.py`: registrasi + trial, login (email case-insensitive,
   password salah ditolak, email ganda 409), `auth_required` menolak tanpa token, isolasi
-  antarorganisasi, akses silang 403, penerbitan kunci oleh admin, aktivasi, pencabutan, batas
-  perangkat/proyek, lisensi kedaluwarsa, validasi lisensi perangkat + masa tenggang, pengguna
-  nonaktif, overview, dan audit log.
+  antarorganisasi, akses silang 403, logout mencabut semua token lama dan token baru tetap jalan,
+  penerbitan kunci oleh admin, aktivasi, pencabutan, batas perangkat/proyek, lisensi kedaluwarsa,
+  validasi lisensi perangkat + masa tenggang, pengguna nonaktif, overview, dan audit log.
+- Migrasi `20261218_b2c3d4e5f6a7` menambah kolom `users.token_version` (default 0).
 - `npm run test:js` mencakup tes klien API untuk header Bearer dan parsing login/lisensi.
 - Typecheck dan build: web, desktop UI, api-client, dan admin.
 
 ## Batasan
-- Belum ada refresh token, lupa kata sandi, verifikasi email, atau 2FA. Logout hanya menghapus
-  token di browser (token tetap berlaku sampai kedaluwarsa).
+- Belum ada refresh token, lupa kata sandi, verifikasi email, atau 2FA. Logout mencabut semua
+  token pengguna di server lewat kenaikan `token_version`; token lama langsung ditolak.
 - Belum ada rate limit login dan belum ada integrasi pembayaran/langganan otomatis; penerbitan
   lisensi dilakukan manual oleh superadmin. Struktur tabel siap untuk langganan.
 - Masa tenggang offline memakai cache waktu dari respons server, bukan token kriptografis; klien

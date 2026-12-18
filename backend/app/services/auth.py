@@ -95,7 +95,7 @@ def register_user(
     db.commit()
     db.refresh(user)
     db.refresh(organization)
-    token, expires_in = create_access_token(user.id, settings.auth_secret, settings.auth_token_ttl_hours)
+    token, expires_in = issue_token(user, settings)
     return user, organization, token, expires_in
 
 
@@ -147,4 +147,28 @@ def resolve_user_organization(
 
 
 def issue_token(user: User, settings: Settings) -> tuple[str, int]:
-    return create_access_token(user.id, settings.auth_secret, settings.auth_token_ttl_hours)
+    return create_access_token(
+        user.id,
+        settings.auth_secret,
+        settings.auth_token_ttl_hours,
+        token_version=user.token_version,
+    )
+
+
+def revoke_tokens(db: Session, user: User) -> int:
+    """Invalidate every existing token for the user by increasing the token version."""
+    user.token_version = (user.token_version or 0) + 1
+    memberships = list(db.scalars(select(Membership).where(Membership.user_id == user.id)).all())
+    db.add(
+        AuditLog(
+            organization_id=memberships[0].organization_id if memberships else None,
+            user_id=user.id,
+            action="auth.logout",
+            entity_type="user",
+            entity_id=user.id,
+            details={"tokenVersion": user.token_version},
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return user.token_version

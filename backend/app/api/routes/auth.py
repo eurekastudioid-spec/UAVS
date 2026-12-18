@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_organization, get_current_user
@@ -101,6 +101,19 @@ def login(
     organization, role = auth_service.resolve_user_organization(db, user, None)
     token, expires_in = auth_service.issue_token(user, settings)
     return _auth_response(db, user, organization, role, token, expires_in, settings)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Keluar dan cabut semua token pengguna",
+)
+def logout(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    auth_service.revoke_tokens(db, user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/me", response_model=AuthMeResponse, summary="Akun dan lisensi organisasi aktif")

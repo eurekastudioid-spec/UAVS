@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { adminFetch } from "./api";
 import { AuditTab } from "./components/AuditTab";
 import { DevicesTab } from "./components/DevicesTab";
 import { LicensesTab } from "./components/LicensesTab";
@@ -45,7 +46,14 @@ export default function App() {
     setTab("overview");
   }
 
-  function handleLogout() {
+  async function handleLogout() {
+    try {
+      if (token) {
+        await adminFetch<unknown>("/auth/logout", token, { method: "POST" });
+      }
+    } catch {
+      // The local session is still cleared when the server cannot be reached.
+    }
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setToken(null);
@@ -63,7 +71,7 @@ export default function App() {
           <h1>Admin Dashboard</h1>
           <p>ULTIMATE AUTO VIDEO STUDIO · {user ? user.email : "superadmin"}</p>
         </div>
-        <button className="button secondary" type="button" onClick={handleLogout}>
+        <button className="button secondary" type="button" onClick={() => void handleLogout()}>
           Keluar
         </button>
       </header>

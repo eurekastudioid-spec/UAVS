@@ -37,6 +37,16 @@ def _user_from_token(db: Session, token: str, settings: Settings) -> User:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Sesi tidak valid atau pengguna nonaktif."
         )
+    token_version = payload.get("ver", 0)
+    if (
+        isinstance(token_version, bool)
+        or not isinstance(token_version, int)
+        or token_version != user.token_version
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesi sudah tidak berlaku. Silakan masuk lagi.",
+        )
     return user
 
 

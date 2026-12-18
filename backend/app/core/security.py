@@ -52,12 +52,19 @@ def _sign(signing_input: bytes, secret: str) -> bytes:
     return hmac.new(secret.encode("utf-8"), signing_input, hashlib.sha256).digest()
 
 
-def create_access_token(subject: str, secret: str, ttl_hours: int) -> tuple[str, int]:
+def create_access_token(
+    subject: str, secret: str, ttl_hours: int, token_version: int = 0
+) -> tuple[str, int]:
     """Return a signed compact token and its lifetime in seconds."""
     now = int(time.time())
     expires_in = max(1, int(ttl_hours * 3600))
     header = {"alg": TOKEN_ALGORITHM, "typ": "JWT"}
-    payload = {"sub": subject, "iat": now, "exp": now + expires_in}
+    payload = {
+        "sub": subject,
+        "iat": now,
+        "exp": now + expires_in,
+        "ver": max(0, int(token_version)),
+    }
     header_part = _b64encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
     payload_part = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     signing_input = f"{header_part}.{payload_part}".encode("ascii")

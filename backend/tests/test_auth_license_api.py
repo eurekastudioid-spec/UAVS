@@ -144,6 +144,44 @@ def test_auth_is_enforced_outside_development_and_test(
     assert client.get("/api/v1/projects").status_code == 200
 
 
+def test_logout_revokes_existing_tokens_immediately(client: TestClient) -> None:
+    registered = _register(client, "logout@studio.test", "Studio Logout")
+    first_token = registered["token"]
+    second_login = client.post(
+        "/api/v1/auth/login", json={"email": "logout@studio.test", "password": "rahasia123"}
+    )
+    assert second_login.status_code == 200, second_login.text
+    second_token = second_login.json()["token"]
+
+    assert client.get("/api/v1/auth/me", headers=_auth(first_token)).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=_auth(second_token)).status_code == 200
+
+    without_token = client.post("/api/v1/auth/logout")
+    assert without_token.status_code == 401
+
+    logout = client.post("/api/v1/auth/logout", headers=_auth(first_token))
+    assert logout.status_code == 204
+
+    # Every token issued before logout stops working, including other sessions.
+    for old_token in (first_token, second_token):
+        me = client.get("/api/v1/auth/me", headers=_auth(old_token))
+        assert me.status_code == 401
+        assert "tidak berlaku" in me.json()["detail"]
+        projects = client.get("/api/v1/projects", headers=_auth(old_token))
+        assert projects.status_code == 401
+
+    # Logging in again issues a new token at the new version; old tokens stay invalid.
+    relogin = client.post(
+        "/api/v1/auth/login", json={"email": "logout@studio.test", "password": "rahasia123"}
+    )
+    assert relogin.status_code == 200, relogin.text
+    new_token = relogin.json()["token"]
+    assert new_token != first_token
+    assert client.get("/api/v1/auth/me", headers=_auth(new_token)).status_code == 200
+    assert client.get("/api/v1/auth/me", headers=_auth(first_token)).status_code == 401
+    assert client.post("/api/v1/auth/logout", headers=_auth(first_token)).status_code == 401
+
+
 def test_admin_license_flow_and_activation(client: TestClient, db_session: Session) -> None:
     owner = _register(client, "owner@studio.test", "Studio Lisensi")
     org_id = owner["organization"]["id"]
