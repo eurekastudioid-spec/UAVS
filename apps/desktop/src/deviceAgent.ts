@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { tempDir } from "@tauri-apps/api/path";
+import { tempDir, join } from "@tauri-apps/api/path";
 
 export interface DeviceAgentConfig {
   baseUrl: string;
@@ -350,13 +350,13 @@ export class DeviceAgent {
       };
       // Download render assets to a local temp folder and rewrite server paths.
       const baseDir = await tempDir();
-      const jobDir = `${baseDir}satset-render-${commandId}`;
+      const jobDir = await join(baseDir, `satset-render-${commandId}`);
       await invoke("create_dir", { path: jobDir });
       const pathMap = new Map<string, string>();
       for (const asset of spec.assets ?? []) {
         const url = `${this.config.baseUrl}/devices/${this.state.deviceId}/assets/${asset.assetId}/file?projectId=${spec.projectId ?? ""}`;
         const name = asset.serverPath.split(/[\\/]/).pop() || asset.assetId;
-        const localPath = `${jobDir}/${asset.assetId}-${name}`;
+        const localPath = await join(jobDir, `${asset.assetId}-${name}`);
         await invoke("download_file", { url, token: this.token, path: localPath, maxBytes: null });
         pathMap.set(asset.serverPath, localPath);
       }
@@ -368,7 +368,7 @@ export class DeviceAgent {
         return result;
       };
       const localCommand = spec.command.map(rewrite);
-      const localOutput = `${jobDir}/output.mp4`;
+      const localOutput = await join(jobDir, "output.mp4");
       const localArgs = localCommand.map((arg) => (arg === spec.outputPath ? localOutput : arg));
       await this.reportResult(commandId, "running", 0, null, null);
       let unlisten: (() => void) | undefined;
