@@ -486,6 +486,7 @@ npm run typecheck
 npm run build
 ```
 
-Hasil terakhir (PHASE 11): 92 tes backend lulus, 29 tes JavaScript lulus, Ruff bersih, typecheck
-lulus, build web/admin/desktop UI lulus. Rincian dan batasan ada di [docs/phase-11.md](docs/phase-11.md)
+Hasil terakhir (PHASE 11): 100 tes backend lulus dan 2 di-skip (cek biner `ffmpeg`/`ffprobe` di
+lingkungan bersih, butuh biner asli), 29 tes JavaScript lulus, Ruff bersih, typecheck lulus, build
+web/admin/desktop UI lulus. Rincian dan batasan ada di [docs/phase-11.md](docs/phase-11.md)
 dan [docs/phase-10.md](docs/phase-10.md). Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).

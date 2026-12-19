@@ -135,6 +135,13 @@ Jalankan dari root repo di PowerShell. Docker Desktop harus aktif.
 - [ ] Cek biner di container: `docker compose -f infrastructure\docker-compose.yml exec backend sh -c "which ffmpeg ffprobe && ffmpeg -version && ffprobe -version"`.
       Image backend memasang paket `ffmpeg` Debian sehingga `/usr/bin/ffmpeg` dan `/usr/bin/ffprobe`
       tersedia, dan build gagal lebih awal bila salah satunya hilang.
+- [ ] Jalankan `python -m pytest backend\tests\test_container_checks.py -q` di mesin Windows yang
+      `ffmpeg` dan `ffprobe`-nya ada di `PATH`, atau di host/CI dengan biner itu. Tes ini membaca
+      `backend.Dockerfile`, menjalankan cek versi `ffmpeg`/`ffprobe` di lingkungan PATH bersih, dan
+      memverifikasi urutan pencarian `ffprobe` untuk validasi hybrid (`FFPROBE_PATH`, `ffprobe` di
+      samping `FFMPEG_PATH`, lalu `PATH`). Di VM pengembangan tanpa biner asli, dua tes lingkungan
+      bersih di-skip; di mesin dengan biner keduanya harus lulus. Jangan menjalankannya di dalam
+      container backend karena `backend.Dockerfile` tidak disalin ke image.
 - [ ] Uji hybrid upload di container: buat perangkat dan unggah output. Backend memvalidasi file
       dengan `ffprobe` dari image, jadi unggahan harus berhasil dan job menjadi `completed`. Bila
       gagal dengan pesan FFprobe tidak ditemukan, catat sebagai temuan.
