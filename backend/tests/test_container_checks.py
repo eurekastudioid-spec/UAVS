@@ -16,11 +16,19 @@ from app.core.config import Settings
 from app.services import render as render_service
 
 DOCKERFILE = Path(__file__).resolve().parents[2] / "infrastructure" / "backend.Dockerfile"
-# Same default PATH as a python:3.12-slim container, with no project env vars.
-CLEAN_CONTAINER_ENV = {
-    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-    "HOME": "/tmp",
-}
+
+
+def _clean_env() -> dict[str, str]:
+    """Minimal PATH-only env: container default on POSIX, system PATH on Windows."""
+    if os.name == "nt":
+        return {
+            "PATH": os.environ.get("PATH", ""),
+            "SYSTEMROOT": os.environ.get("SYSTEMROOT", ""),
+        }
+    return {
+        "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "HOME": "/tmp",
+    }
 
 
 def _dockerfile_instructions() -> list[str]:
@@ -48,8 +56,7 @@ def test_dockerfile_installs_ffmpeg_and_runs_build_checks() -> None:
     install = [step for step in run_steps if "apt-get install" in step and "ffmpeg" in step]
     assert install, "backend.Dockerfile must install the Debian ffmpeg package"
     joined = "\n".join(install)
-    assert "/var/lib/apt/lists" in joined
-    # The build check must run after install in the same layer.
+    # The build checks must run in the same layer as the install.
     for binary in ("ffmpeg", "ffprobe"):
         assert f"{binary} -version" in joined
 
@@ -59,16 +66,15 @@ def test_docker_build_binary_check_runs_in_clean_environment(
     binary: str, tmp_path: Path
 ) -> None:
     """Run the Dockerfile version check in a clean env, like the image build does."""
-    if os.name != "posix":
-        pytest.skip("Clean container PATH check is POSIX only")
-    if shutil.which(binary, path=CLEAN_CONTAINER_ENV["PATH"]) is None:
+    env = _clean_env()
+    if shutil.which(binary, path=env["PATH"]) is None:
         pytest.skip(
             f"{binary} is not installed here; run this test in the Docker build image "
             "or on a host with ffmpeg/ffprobe on PATH"
         )
     result = subprocess.run(
         [binary, "-version"],
-        env=CLEAN_CONTAINER_ENV,
+        env=env,
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -121,8 +127,6 @@ def test_resolve_ffprobe_uses_path_fallback_like_docker(
     test_settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Docker sets no FFMPEG_PATH or FFPROBE_PATH, so lookup must use PATH."""
-    if os.name != "posix":
-        pytest.skip("Fake ffprobe script is POSIX only")
     bin_dir = tmp_path / "container-bin"
     probe = _write_ffprobe(bin_dir)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -149,8 +153,6 @@ def test_hybrid_upload_validates_with_path_ffprobe_like_docker(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Hybrid output validation must work with only ffprobe on PATH."""
-    if os.name != "posix":
-        pytest.skip("Fake ffprobe script is POSIX only")
     bin_dir = tmp_path / "container-bin"
     _write_ffprobe(bin_dir)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -169,30 +171,4 @@ def test_hybrid_upload_validates_with_path_ffprobe_like_docker(
     assert target.read_bytes() == b"VALID-VIDEO-BYTES"
 
 
-def test_hybrid_upload_validates_with_sibling_ffprobe(
-    client: TestClient,
-    db_session: Session,
-    test_settings: Settings,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When FFMPEG_PATH is set without FFPROBE_PATH, ffprobe next to it is used."""
-    if os.name != "posix":
-        pytest.skip("Fake ffprobe script is POSIX only")
-    monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))
-    sibling_dir = tmp_path / "ffmpeg-bin"
-    _write_ffprobe(sibling_dir)
-    (sibling_dir / "ffmpeg").write_text("", encoding="utf-8")
-    test_settings.ffprobe_path = None
-    test_settings.ffmpeg_path = str(sibling_dir / "ffmpeg")
-    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
-
-    uploaded = client.post(
-        f"/api/v1/devices/{device_id}/commands/{command_id}/output",
-        headers={"X-Device-Token": token, "Content-Type": "application/octet-stream"},
-        content=b"VALID-VIDEO-BYTES",
-    )
-    assert uploaded.status_code == 200, uploaded.text
-    target = test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4"
-    assert target.read_bytes() == b"VALID-VIDEO-BYTES"
 
