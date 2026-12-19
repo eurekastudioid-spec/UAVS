@@ -132,11 +132,12 @@ Jalankan dari root repo di PowerShell. Docker Desktop harus aktif.
       masih ada.
 - [ ] Restart seluruh stack dengan `down` lalu `up -d` **tanpa** `-v`; data PostgreSQL dan file
       render harus tetap ada karena volume `pgdata` dan `backenddata`.
-- [ ] Uji hybrid upload di container: buat perangkat dan unggah output. Backend butuh `ffprobe`
-      untuk validasi. Image backend saat ini tidak memasang paket sistem `ffmpeg`/`ffprobe`, dan
-      `imageio-ffmpeg` tidak menyertakan `ffprobe`. Bila unggahan gagal dengan pesan FFprobe tidak
-      ditemukan, itu temuan yang harus dicatat; perbaikannya terpisah (tambahkan `ffmpeg` ke image
-      atau mount binary).
+- [ ] Cek biner di container: `docker compose -f infrastructure\docker-compose.yml exec backend sh -c "which ffmpeg ffprobe && ffmpeg -version && ffprobe -version"`.
+      Image backend memasang paket `ffmpeg` Debian sehingga `/usr/bin/ffmpeg` dan `/usr/bin/ffprobe`
+      tersedia, dan build gagal lebih awal bila salah satunya hilang.
+- [ ] Uji hybrid upload di container: buat perangkat dan unggah output. Backend memvalidasi file
+      dengan `ffprobe` dari image, jadi unggahan harus berhasil dan job menjadi `completed`. Bila
+      gagal dengan pesan FFprobe tidak ditemukan, catat sebagai temuan.
 - [ ] Uji autentikasi di Compose: restart dengan `APP_ENV=production` dan `AUTH_SECRET` acak, lalu
       pastikan endpoint data menolak tanpa Bearer token (HTTP 401). Jangan pakai mode ini dengan
       `AUTH_SECRET` default.
@@ -169,8 +170,13 @@ atau pakai container `db` saja dengan port `127.0.0.1:5432`.
 
 Periksa ini secara khusus; jangan anggap lulus tanpa bukti:
 
-- `ffprobe` tidak tersedia di image Docker backend dan tidak disertakan `imageio-ffmpeg`. Validasi
-  output hybrid dan `FFPROBE_PATH` perlu dicek di Windows, Docker, dan PostgreSQL.
+- Image Docker backend sekarang memasang paket Debian `ffmpeg` (`/usr/bin/ffmpeg` dan
+  `/usr/bin/ffprobe`), dan build menjalankan `ffmpeg -version` serta `ffprobe -version` sebagai
+  pemeriksaan. Render lokal di container tetap memakai binary `imageio-ffmpeg` bila `FFMPEG_PATH`
+  kosong, sedangkan validasi output hybrid memakai `/usr/bin/ffprobe` dari `PATH`. Perubahan image
+  ini belum di-build di VM Linux karena Docker tidak tersedia; buktikan lewat langkah bagian 4.
+- Di Windows, `ffprobe` tidak disertakan `imageio-ffmpeg`. Validasi output hybrid dan `FFPROBE_PATH`
+  perlu dicek di Windows dan PostgreSQL.
 - Desktop hybrid memanggil `ffmpeg` dari `PATH` Windows, bukan dari `FFMPEG_PATH` backend.
 - `CORS_ORIGINS` harus memuat origin Tauri. Di build rilis Windows originnya
   `http://tauri.localhost` atau `https://tauri.localhost`; di dev `http://localhost:1420`.
@@ -187,7 +193,8 @@ Periksa ini secara khusus; jangan anggap lulus tanpa bukti:
 
 - Backend menandai semua video tidak valid: set `FFMPEG_PATH` ke `ffmpeg.exe` lengkap di `.env`,
   atau pasang FFmpeg di `PATH`.
-- Render lokal jalan tetapi validasi hybrid gagal: set `FFPROBE_PATH` ke `ffprobe.exe` lengkap.
+- Render lokal jalan tetapi validasi hybrid gagal di Windows: set `FFPROBE_PATH` ke `ffprobe.exe`
+  lengkap. Di Docker, pasang ulang image (`up --build`) bila `ffprobe` tidak ditemukan.
 - Desktop tidak terhubung ke backend: pastikan backend di `127.0.0.1:8000`, cek `CORS_ORIGINS`,
   dan lihat DevTools jendela Tauri bila perlu.
 - `npm run dev:desktop` gagal kompilasi: pastikan Rust stable, MSVC Build Tools terpasang, dan

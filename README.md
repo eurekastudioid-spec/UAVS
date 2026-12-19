@@ -391,7 +391,8 @@ docker compose -f infrastructure/docker-compose.yml up --build
   `POSTGRES_PASSWORD`).
 - Redis disiapkan tetapi belum dipakai.
 - Backend menjalankan `alembic upgrade head` otomatis saat container mulai. Image backend menyalin
-  `backend/` dan `engine/`; thumbnail disimpan di volume `backenddata` (`/app/data/thumbnails`).
+  `backend/` dan `engine/`, memasang paket sistem `ffmpeg` (termasuk `ffprobe`) untuk validasi
+  output hybrid, dan menyimpan thumbnail di volume `backenddata` (`/app/data/thumbnails`).
 - Semua port hanya di-bind ke `127.0.0.1`.
 
 Docker tidak tersedia di lingkungan pengembangan ini, jadi Compose belum dijalankan. Migrasi sudah
