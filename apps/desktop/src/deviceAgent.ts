@@ -7,6 +7,7 @@ export interface DeviceAgentConfig {
   deviceName: string;
   fingerprint: string;
   platform?: string;
+  ffmpegPath?: string;
 }
 
 export interface DeviceLicenseLease {
@@ -381,7 +382,7 @@ export class DeviceAgent {
         });
         await invoke<string>("run_ffmpeg", {
           commandId,
-          ffmpeg: "ffmpeg",
+          ffmpeg: this.config.ffmpegPath ?? "ffmpeg",
           args: localArgs.slice(1),
           totalDuration: spec.totalDuration,
           stallTimeoutSeconds: 120,

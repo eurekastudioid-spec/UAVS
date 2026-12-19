@@ -51,14 +51,18 @@ async fn upload_file(
     max_bytes: Option<u64>,
 ) -> Result<UploadResult, String> {
     ensure_crypto_provider();
-    let metadata = tokio::fs::metadata(&path).await.map_err(|e| e.to_string())?;
+    let metadata = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| e.to_string())?;
     let size = metadata.len();
     if let Some(limit) = max_bytes {
         if size > limit {
             return Err(format!("File melebihi batas {limit} byte."));
         }
     }
-    let file = tokio::fs::File::open(&path).await.map_err(|e| e.to_string())?;
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|e| e.to_string())?;
     let body = reqwest::Body::wrap_stream(ReaderStream::new(file));
     let response = reqwest::Client::new()
         .post(&url)
@@ -99,9 +103,13 @@ async fn download_file(
     }
     let result: Result<u64, String> = async {
         if let Some(parent) = std::path::Path::new(&path).parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|e| e.to_string())?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|e| e.to_string())?;
         }
-        let mut file = tokio::fs::File::create(&path).await.map_err(|e| e.to_string())?;
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|e| e.to_string())?;
         let mut total: u64 = 0;
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
@@ -122,6 +130,50 @@ async fn download_file(
         let _ = tokio::fs::remove_file(&path).await;
     }
     result
+}
+
+fn resolve_ffmpeg_path(configured: &str) -> String {
+    if !configured.is_empty() && configured != "ffmpeg" {
+        return configured.to_string();
+    }
+
+    for name in ["SATSET_FFMPEG", "FFMPEG_PATH"] {
+        if let Ok(value) = std::env::var(name) {
+            if !value.is_empty() {
+                return value;
+            }
+        }
+    }
+
+    let exe_name = if cfg!(target_os = "windows") {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let separator = if cfg!(target_os = "windows") {
+        ';'
+    } else {
+        ':'
+    };
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in path_var.split(separator) {
+            let candidate = std::path::Path::new(dir).join(exe_name);
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+
+    if cfg!(target_os = "windows") {
+        for dir in ["C:\\ffmpeg\\bin", "C:\\Program Files\\ffmpeg\\bin"] {
+            let candidate = std::path::Path::new(dir).join("ffmpeg.exe");
+            if candidate.is_file() {
+                return candidate.to_string_lossy().to_string();
+            }
+        }
+    }
+
+    "ffmpeg".to_string()
 }
 
 #[tauri::command]
@@ -145,6 +197,7 @@ fn run_ffmpeg(
         None
     };
 
+    let ffmpeg = resolve_ffmpeg_path(&ffmpeg);
     let mut child = Command::new(&ffmpeg)
         .args(&args)
         .stdout(Stdio::null())
@@ -152,7 +205,10 @@ fn run_ffmpeg(
         .spawn()
         .map_err(|error| error.to_string())?;
 
-    let stderr = child.stderr.take().ok_or_else(|| "stderr tidak tersedia".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "stderr tidak tersedia".to_string())?;
     let (sender, receiver) = mpsc::channel::<Result<String, String>>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stderr);
@@ -207,12 +263,17 @@ fn run_ffmpeg(
         lines.push(line.clone());
         if let Some(index) = line.find("time=") {
             let rest = &line[index + 5..];
-            let token: String = rest.chars().take_while(|character| !character.is_whitespace()).collect();
+            let token: String = rest
+                .chars()
+                .take_while(|character| !character.is_whitespace())
+                .collect();
             let parts: Vec<&str> = token.split(':').collect();
             if parts.len() == 3 {
-                if let (Ok(hours), Ok(minutes), Ok(seconds)) =
-                    (parts[0].parse::<f64>(), parts[1].parse::<f64>(), parts[2].parse::<f64>())
-                {
+                if let (Ok(hours), Ok(minutes), Ok(seconds)) = (
+                    parts[0].parse::<f64>(),
+                    parts[1].parse::<f64>(),
+                    parts[2].parse::<f64>(),
+                ) {
                     let current = hours * 3600.0 + minutes * 60.0 + seconds;
                     if total_duration > 0.0 {
                         progress = (current / total_duration * 100.0).min(99.0);
@@ -253,7 +314,13 @@ fn run_ffmpeg(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-                    .invoke_handler(tauri::generate_handler![pick_folder, create_dir, upload_file, download_file, run_ffmpeg])
+        .invoke_handler(tauri::generate_handler![
+            pick_folder,
+            create_dir,
+            upload_file,
+            download_file,
+            run_ffmpeg
+        ])
         .run(tauri::generate_context!())
         .expect("Gagal menjalankan ULTIMATE AUTO VIDEO STUDIO");
 }
