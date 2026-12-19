@@ -362,7 +362,12 @@ export class DeviceAgent {
       const rewrite = (value: string): string => {
         let result = value;
         for (const [serverPath, localPath] of pathMap) {
-          result = result.split(serverPath).join(localPath);
+          const slashPlaceholder = "\u0001";
+          const escaped = serverPath
+            .replace(/[\\/]/g, slashPlaceholder)
+            .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const pattern = new RegExp(escaped.split(slashPlaceholder).join("[\\\\/]"), "g");
+          result = result.replace(pattern, () => localPath);
         }
         return result;
       };
