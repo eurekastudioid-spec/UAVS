@@ -355,7 +355,9 @@ export class DeviceAgent {
       const pathMap = new Map<string, string>();
       for (const asset of spec.assets ?? []) {
         const url = `${this.config.baseUrl}/devices/${this.state.deviceId}/assets/${asset.assetId}/file?projectId=${spec.projectId ?? ""}`;
-        const name = asset.serverPath.split(/[\\/]/).pop() || asset.assetId;
+        const rawName = asset.serverPath.split(/[\\/]/).pop() || asset.assetId;
+        // Remove characters that are invalid in Windows file names.
+        const name = rawName.replace(/[<>:"/\\|?*\x00-\x1f]/g, "-").trim() || asset.assetId;
         const localPath = await join(jobDir, `${asset.assetId}-${name}`);
         await invoke("download_file", { url, token: this.token, path: localPath, maxBytes: null });
         pathMap.set(asset.serverPath, localPath);
