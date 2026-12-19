@@ -182,17 +182,18 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
   }, [apiBaseUrl, projectId]);
 
   useEffect(() => {
+    let cancelled = false;
+    setOverlays([]);
+    setImageAssets([]);
+    setOverlayAssetId("");
     async function loadOverlays(nextProjectId: string) {
-      if (!nextProjectId) {
-        setOverlays([]);
-        setImageAssets([]);
-        return;
-      }
+      if (!nextProjectId) return;
       try {
         const [assetResult, overlayResult] = await Promise.all([
           fetchJson<AssetListResponse>(apiBaseUrl, `/projects/${nextProjectId}/assets`),
           fetchJson<OverlayListResponse>(apiBaseUrl, `/projects/${nextProjectId}/overlays`),
         ]);
+        if (cancelled) return;
         const images = assetResult.items.filter(
           (item) =>
             item.kind === "visual" &&
@@ -200,15 +201,17 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
             /\.(png|jpe?g|webp|bmp)$/i.test(item.filename),
         );
         setImageAssets(images);
-        setOverlayAssetId((current) =>
-          images.some((item) => item.id === current) ? current : (images[0]?.id ?? ""),
-        );
+        setOverlayAssetId(images[0]?.id ?? "");
         setOverlays(overlayResult.items);
       } catch (caught) {
+        if (cancelled) return;
         setError(caught instanceof Error ? caught.message : "Gagal memuat overlay logo.");
       }
     }
     void loadOverlays(projectId);
+    return () => {
+      cancelled = true;
+    };
   }, [apiBaseUrl, projectId]);
 
   async function reloadOverlays() {
@@ -575,6 +578,7 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
                 <input
                   className={inputClass}
                   placeholder="Logo"
+                  maxLength={160}
                   value={overlayName}
                   onChange={(event) => setOverlayName(event.target.value)}
                 />

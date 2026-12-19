@@ -100,6 +100,6 @@ def delete_overlay(
     project = _load_project(db, organization, project_id)
     try:
         overlay = overlay_service.get_overlay(db, project, overlay_id)
-        overlay_service.delete_overlay(db, organization, project, overlay)
+        overlay_service.delete_overlay(db, organization, overlay)
     except overlay_service.OverlayNotFoundError as exc:
         raise _not_found() from exc

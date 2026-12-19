@@ -594,6 +594,10 @@ def process_render_job(job_id: str, settings: Settings, session_factory=SessionL
         job = db.get(RenderJob, job_id)
         if job is None:
             return
+        # Skip jobs cancelled while queued and duplicate queue entries for finished jobs.
+        if job.status != "queued" or job_id in CANCELLED:
+            CANCELLED.discard(job_id)
+            return
         project = db.get(Project, job.project_id)
         segments = _segments(db, project) if project is not None else []
         visual_settings = visual_service.get_visual_settings(db, project).model_dump() if project is not None else {}
@@ -939,7 +943,6 @@ def create_render_batch(
     organization: Organization,
     project: Project,
     payload: RenderBatchCreate,
-    settings: Settings,
 ) -> RenderBatch:
     """Create one render job per requested logic mode under a single batch."""
     segments = _segments(db, project)

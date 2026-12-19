@@ -142,9 +142,7 @@ def update_overlay(
     return _response(overlay)
 
 
-def delete_overlay(
-    db: Session, organization: Organization, project: Project, overlay: Overlay
-) -> None:
+def delete_overlay(db: Session, organization: Organization, overlay: Overlay) -> None:
     overlay_id = overlay.id
     db.delete(overlay)
     db.flush()
@@ -168,7 +166,7 @@ def render_overlays(db: Session, project: Project) -> list[dict[str, Any]]:
             continue
         try:
             path = audio_service._asset_source_path(asset)
-        except Exception:
+        except audio_service.AudioServiceError:
             continue
         if not path.is_file():
             continue

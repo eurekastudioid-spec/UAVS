@@ -200,7 +200,7 @@ def create_batch(
     except licenses.LicenseLimitError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     try:
-        batch = render_service.create_render_batch(db, organization, project, payload, settings)
+        batch = render_service.create_render_batch(db, organization, project, payload)
     except render_service.RenderServiceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return _batch_response(db, batch)

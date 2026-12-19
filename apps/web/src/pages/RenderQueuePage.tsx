@@ -342,13 +342,16 @@ export function RenderQueuePage() {
               </select>
             </div>
             <div className="flex flex-wrap gap-3">
-              <Button onClick={() => void handleCreateJob()} disabled={!projectId || isCreating}>
+              <Button
+                onClick={() => void handleCreateJob()}
+                disabled={!projectId || isCreating || isCreatingBatch}
+              >
                 {isCreating ? "Membuat job..." : "Mulai render"}
               </Button>
               <Button
                 variant="secondary"
                 onClick={() => void handleCreateBatch()}
-                disabled={!projectId || isCreatingBatch}
+                disabled={!projectId || isCreatingBatch || isCreating}
               >
                 {isCreatingBatch ? "Membuat batch..." : "Mulai batch L1–L4"}
               </Button>
