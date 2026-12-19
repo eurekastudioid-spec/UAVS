@@ -224,6 +224,19 @@ def update_command_result(
                     job.status = "cancelled"
                     job.completed_at = datetime.now(UTC)
 
+    # Re-check the live status before committing: another worker may have
+    # reclaimed this command while the report was being processed.
+    fresh_status = db.scalar(
+        select(DeviceCommand.status).where(DeviceCommand.id == command.id)
+    )
+    if (
+        fresh_status in TERMINAL_COMMAND_STATUSES
+        and fresh_status != status
+    ):
+        db.rollback()
+        refreshed = db.get(DeviceCommand, command_id)
+        return refreshed
+
     db.commit()
     db.refresh(command)
     db.refresh(device)
@@ -250,6 +263,13 @@ def reclaim_stale_commands(
     for command in rows:
         last_seen = _as_utc(command.updated_at)
         if (current - last_seen).total_seconds() < timeout_seconds:
+            continue
+        # Re-check the live status so a command reclaimed by another worker or
+        # reported by the desktop in the meantime is not overwritten.
+        fresh_status = db.scalar(
+            select(DeviceCommand.status).where(DeviceCommand.id == command.id)
+        )
+        if fresh_status not in ACTIVE_COMMAND_STATUSES:
             continue
         message = (
             "Perintah desktop kedaluwarsa: tidak ada aktivitas selama "

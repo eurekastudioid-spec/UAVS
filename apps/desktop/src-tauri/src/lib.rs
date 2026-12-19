@@ -166,12 +166,12 @@ fn run_ffmpeg(
 
     let mut lines: Vec<String> = Vec::new();
     let mut progress = 0.0f64;
-    let mut last_progress = Instant::now();
+    let mut last_activity = Instant::now();
 
     loop {
         let message = match stall_limit {
             Some(limit) => {
-                let remaining = limit.saturating_sub(last_progress.elapsed());
+                let remaining = limit.saturating_sub(last_activity.elapsed());
                 match receiver.recv_timeout(remaining) {
                     Ok(message) => message,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -198,6 +198,12 @@ fn run_ffmpeg(
                 return Err(error);
             }
         };
+        // Any output counts as activity, so a noisy but live FFmpeg does not
+        // trip the stall watchdog; only true silence does.
+        last_activity = Instant::now();
+        if lines.len() >= 20 {
+            lines.remove(0);
+        }
         lines.push(line.clone());
         if let Some(index) = line.find("time=") {
             let rest = &line[index + 5..];
@@ -207,7 +213,6 @@ fn run_ffmpeg(
                 if let (Ok(hours), Ok(minutes), Ok(seconds)) =
                     (parts[0].parse::<f64>(), parts[1].parse::<f64>(), parts[2].parse::<f64>())
                 {
-                    last_progress = Instant::now();
                     let current = hours * 3600.0 + minutes * 60.0 + seconds;
                     if total_duration > 0.0 {
                         progress = (current / total_duration * 100.0).min(99.0);
