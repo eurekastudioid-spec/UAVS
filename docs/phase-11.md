@@ -84,8 +84,9 @@ Status: selesai dan teruji di lingkungan pengembangan Linux ini (SQLite + FFmpeg
 - Overlay hanya untuk gambar diam; overlay video dan animasi belum ada.
 - Batch hanya membuat job per mode logika untuk satu proyek; belum ada penjadwalan batch atau
   antrean prioritas.
-- Heartbeat hanya mencakup proses FFmpeg di backend ini; job yang macet sebelum FFmpeg mulai
-  (misalnya probe encoder menggantung) belum terdeteksi watchdog.
+- Heartbeat hanya mencakup proses FFmpeg di backend ini. Probe encoder memakai batas waktu 30
+  detik per pemanggilan FFmpeg, tetapi pekerjaan lain sebelum FFmpeg mulai (misalnya query database
+  yang menggantung) belum tercakup watchdog.
 - Belum ada refresh token, lupa kata sandi, verifikasi email, 2FA, atau rate limit login.
 - Desktop native Tauri, Docker Compose, PostgreSQL live, dan Google OAuth nyata belum diuji di VM
   ini.

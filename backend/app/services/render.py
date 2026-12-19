@@ -310,32 +310,41 @@ def _probe_encoder(ffmpeg: str, candidate: str) -> bool:
     """Return True when FFmpeg can encode one test frame with the encoder."""
     if candidate == "libx264":
         return True
-    listing = subprocess.run([ffmpeg, "-encoders"], capture_output=True, text=True, check=False)
+    try:
+        listing = subprocess.run(
+            [ffmpeg, "-encoders"], capture_output=True, text=True, check=False, timeout=30
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     output = (listing.stdout or "") + (listing.stderr or "")
     if candidate not in output:
         return False
-    probe = subprocess.run(
-        [
-            ffmpeg,
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=c=black:s=64x64:d=0.1:r=30",
-            "-frames:v",
-            "1",
-            "-c:v",
-            candidate,
-            "-f",
-            "null",
-            "-",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        probe = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=64x64:d=0.1:r=30",
+                "-frames:v",
+                "1",
+                "-c:v",
+                candidate,
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
     return probe.returncode == 0
 
 
@@ -635,6 +644,12 @@ def check_stalled_jobs(timeout_seconds: float, *, now: float | None = None) -> l
         with _LOCK:
             if _PROCESSES.get(job_id) is not proc:
                 continue
+            # Re-check under the lock: progress may have arrived since the snapshot.
+            latest = _HEARTBEATS.get(job_id)
+            if latest is None or current - latest < timeout_seconds:
+                continue
+            if job_id in CANCELLED or job_id in STALLED:
+                continue
             STALLED[job_id] = message
         _stop_process(proc)
         stalled.append(job_id)
@@ -643,7 +658,9 @@ def check_stalled_jobs(timeout_seconds: float, *, now: float | None = None) -> l
 
 def _watchdog_loop(settings: Settings) -> None:
     timeout_seconds = settings.render_stall_timeout_seconds
-    interval = max(0.05, min(5.0, timeout_seconds / 4)) if timeout_seconds > 0 else 5.0
+    if timeout_seconds <= 0:
+        return
+    interval = max(0.05, min(5.0, timeout_seconds / 4))
     while True:
         try:
             check_stalled_jobs(timeout_seconds)
