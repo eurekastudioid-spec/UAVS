@@ -368,7 +368,10 @@ export class DeviceAgent {
       };
       const localCommand = spec.command.map(rewrite);
       const localOutput = await join(jobDir, "output.mp4");
-      const localArgs = localCommand.map((arg) => (arg === spec.outputPath ? localOutput : arg));
+      const normalizePath = (value: string) => value.replace(/[\\/]/g, "/");
+      const localArgs = localCommand.map((arg) =>
+        normalizePath(arg) === normalizePath(spec.outputPath) ? localOutput : arg,
+      );
       await this.reportResult(commandId, "running", 0, null, null);
       let unlisten: (() => void) | undefined;
       try {
