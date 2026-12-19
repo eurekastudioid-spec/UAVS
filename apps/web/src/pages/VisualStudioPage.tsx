@@ -1,4 +1,4 @@
-import { type ChangeEvent, useEffect, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
 import {
   Badge,
@@ -122,6 +122,8 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
 
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectId, setProjectId] = useState("");
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
   const [settings, setSettings] = useState<VisualSettings>(DEFAULT_SETTINGS);
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -214,12 +216,13 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
     };
   }, [apiBaseUrl, projectId]);
 
-  async function reloadOverlays() {
-    if (!projectId) return;
+  async function reloadOverlays(targetProjectId: string) {
+    if (!targetProjectId) return;
     const result = await fetchJson<OverlayListResponse>(
       apiBaseUrl,
-      `/projects/${projectId}/overlays`,
+      `/projects/${targetProjectId}/overlays`,
     );
+    if (projectIdRef.current !== targetProjectId) return;
     setOverlays(result.items);
   }
 
@@ -244,7 +247,7 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
         }),
       });
       setOverlayName("");
-      await reloadOverlays();
+      await reloadOverlays(projectId);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Gagal menambah overlay logo.");
     } finally {
@@ -261,7 +264,7 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: !overlay.enabled }),
       });
-      await reloadOverlays();
+      await reloadOverlays(projectId);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Gagal mengubah overlay logo.");
     }
@@ -279,7 +282,7 @@ export function VisualStudioPage({ section }: { section: VisualSection }) {
         const payload = await response.json().catch(() => null);
         throw new Error(payload?.detail ?? `Permintaan gagal (${response.status}).`);
       }
-      await reloadOverlays();
+      await reloadOverlays(projectId);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Gagal menghapus overlay logo.");
     }
