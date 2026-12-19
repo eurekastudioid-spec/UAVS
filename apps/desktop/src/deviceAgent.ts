@@ -340,7 +340,6 @@ export class DeviceAgent {
         throw new Error(`Spesifikasi render gagal dimuat: HTTP ${specResponse.status}`);
       }
       const spec = (await specResponse.json()) as {
-        ffmpeg: string;
         command: string[];
         totalDuration: number;
         outputPath: string;
