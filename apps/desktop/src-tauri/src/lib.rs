@@ -137,14 +137,6 @@ fn resolve_ffmpeg_path(configured: &str) -> String {
         return configured.to_string();
     }
 
-    for name in ["SATSET_FFMPEG", "FFMPEG_PATH"] {
-        if let Ok(value) = std::env::var(name) {
-            if !value.is_empty() {
-                return value;
-            }
-        }
-    }
-
     let exe_name = if cfg!(target_os = "windows") {
         "ffmpeg.exe"
     } else {
@@ -158,15 +150,6 @@ fn resolve_ffmpeg_path(configured: &str) -> String {
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in path_var.split(separator) {
             let candidate = std::path::Path::new(dir).join(exe_name);
-            if candidate.is_file() {
-                return candidate.to_string_lossy().to_string();
-            }
-        }
-    }
-
-    if cfg!(target_os = "windows") {
-        for dir in ["C:\\ffmpeg\\bin", "C:\\Program Files\\ffmpeg\\bin"] {
-            let candidate = std::path::Path::new(dir).join("ffmpeg.exe");
             if candidate.is_file() {
                 return candidate.to_string_lossy().to_string();
             }
