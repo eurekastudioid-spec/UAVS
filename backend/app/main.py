@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
             "Set AUTH_SECRET."
         )
     render_queue.start_worker()
+    render.start_watchdog(settings)
     youtube_queue.start_worker()
     with SessionLocal() as db:
         recovered = render.recover_stuck_render_jobs(db)

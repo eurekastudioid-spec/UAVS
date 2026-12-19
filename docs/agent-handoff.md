@@ -41,7 +41,9 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
   dokumen rilis.
 - PHASE 11: batch render L1–L4 (`/render-batches`) dengan status agregat dan kuota per jumlah
   render, overlay logo (`/overlays`) yang ditempel FFmpeg ke video, serta pemulihan job `running`
-  yang macet dan antre ulang job `queued` lokal saat backend mulai.
+  yang macet dan antre ulang job `queued` lokal saat backend mulai. Saat backend masih hidup,
+  watchdog heartbeat menghentikan FFmpeg yang tidak membuat kemajuan dan menggagalkan atau mencoba
+  ulang job dengan encoder lain.
 
 ## Known limits
 
@@ -49,8 +51,8 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
   Linux ini.
 - Lirik belum dibakar ke video (butuh font sistem yang tidak tersedia di VM pengembangan);
   overlay hanya untuk gambar diam, belum video atau animasi.
-- Job `running` saat proses backend mati dipulihkan saat backend mulai; job macet saat proses
-  masih hidup belum dideteksi lewat heartbeat.
+- Heartbeat mendeteksi FFmpeg yang macet saat backend hidup (`RENDER_STALL_TIMEOUT_SECONDS`,
+  default 120 detik); job yang macet sebelum FFmpeg mulai belum tercakup.
 - Belum ada refresh token, lupa kata sandi, verifikasi email, 2FA, atau rate limit login.
 
 ## Next step

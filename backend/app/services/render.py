@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -57,6 +58,10 @@ GPU_ENCODER_PREFERENCE = ("nvenc", "qsv", "amf")
 CANCELLED: set[str] = set()
 _PROCESSES: dict[str, subprocess.Popen[str]] = {}
 _LOCK = threading.Lock()
+# Heartbeat writer: last progress time per running job, and processes killed for stalling.
+_HEARTBEATS: dict[str, float] = {}
+STALLED: dict[str, str] = {}
+_watchdog_thread: threading.Thread | None = None
 
 
 class RenderServiceError(Exception):
@@ -555,6 +560,8 @@ def _execute_ffmpeg(
     )
     with _LOCK:
         _PROCESSES[job_id] = proc
+        _HEARTBEATS[job_id] = time.monotonic()
+        STALLED.pop(job_id, None)
 
     cancelled = False
     stderr_lines: list[str] = []
@@ -569,6 +576,9 @@ def _execute_ffmpeg(
                 break
             stderr_lines.append(line)
             match = time_pattern.search(line)
+            if match:
+                with _LOCK:
+                    _HEARTBEATS[job_id] = time.monotonic()
             if match and total_duration > 0:
                 hours, minutes, seconds = match.groups()
                 current = int(hours) * 3600 + int(minutes) * 60 + float(seconds)
@@ -580,13 +590,78 @@ def _execute_ffmpeg(
     finally:
         with _LOCK:
             _PROCESSES.pop(job_id, None)
+            _HEARTBEATS.pop(job_id, None)
+            stalled_message = STALLED.pop(job_id, None)
 
     if cancelled or job_id in CANCELLED:
         return "cancelled", ""
+    if stalled_message:
+        return "failed", stalled_message
     if proc.returncode != 0:
         tail = "".join(stderr_lines[-20:]).strip() or "FFmpeg gagal."
         return "failed", tail
     return "ok", ""
+
+
+def _stop_process(proc: subprocess.Popen[str], grace_seconds: float = 3.0) -> None:
+    with contextlib.suppress(Exception):
+        proc.terminate()
+    try:
+        proc.wait(timeout=grace_seconds)
+    except Exception:
+        with contextlib.suppress(Exception):
+            proc.kill()
+
+
+def check_stalled_jobs(timeout_seconds: float, *, now: float | None = None) -> list[str]:
+    """Kill running FFmpeg processes that sent no progress within the timeout."""
+    if timeout_seconds <= 0:
+        return []
+    current = time.monotonic() if now is None else now
+    stalled: list[str] = []
+    with _LOCK:
+        entries = [
+            (job_id, _HEARTBEATS.get(job_id), proc) for job_id, proc in _PROCESSES.items()
+        ]
+    for job_id, last_seen, proc in entries:
+        if last_seen is None or current - last_seen < timeout_seconds:
+            continue
+        if job_id in CANCELLED or job_id in STALLED:
+            continue
+        message = (
+            "FFmpeg macet: tidak ada kemajuan selama "
+            f"{int(timeout_seconds)} detik; proses dihentikan."
+        )
+        with _LOCK:
+            if _PROCESSES.get(job_id) is not proc:
+                continue
+            STALLED[job_id] = message
+        _stop_process(proc)
+        stalled.append(job_id)
+    return stalled
+
+
+def _watchdog_loop(settings: Settings) -> None:
+    timeout_seconds = settings.render_stall_timeout_seconds
+    interval = max(0.05, min(5.0, timeout_seconds / 4)) if timeout_seconds > 0 else 5.0
+    while True:
+        try:
+            check_stalled_jobs(timeout_seconds)
+        except Exception:  # pragma: no cover - defensive
+            logging.getLogger(__name__).exception("Render watchdog check failed.")
+        time.sleep(interval)
+
+
+def start_watchdog(settings: Settings) -> None:
+    """Start the background watchdog that fails stalled render processes."""
+    global _watchdog_thread
+    with _LOCK:
+        if _watchdog_thread is not None and _watchdog_thread.is_alive():
+            return
+        _watchdog_thread = threading.Thread(
+            target=_watchdog_loop, args=(settings,), name="render-watchdog", daemon=True
+        )
+        _watchdog_thread.start()
 
 
 def process_render_job(job_id: str, settings: Settings, session_factory=SessionLocal) -> None:

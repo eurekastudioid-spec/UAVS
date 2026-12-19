@@ -49,6 +49,11 @@ Status: selesai dan teruji di lingkungan pengembangan Linux ini (SQLite + FFmpeg
   saat backend mulai. Job untuk perangkat hybrid tidak diubah.
 - `recover_stuck_render_jobs` menerima `older_than_seconds` untuk pemakaian manual dengan ambang
   waktu.
+- Heartbeat saat backend masih hidup: worker render mencatat waktu kemajuan terakhir untuk setiap
+  proses FFmpeg. Thread watchdog memeriksa setiap beberapa detik dan menghentikan proses yang tidak
+  mengirim kemajuan (`time=...`) selama `RENDER_STALL_TIMEOUT_SECONDS` (default 120 detik; 0 berarti
+  nonaktif). Job yang macet diperlakukan seperti kegagalan encoder: dicoba dengan encoder CPU bila
+  tersedia, lalu ditandai `failed` dengan pesan "FFmpeg macet: tidak ada kemajuan selama ... detik".
 
 ## Pengujian
 
@@ -79,8 +84,8 @@ Status: selesai dan teruji di lingkungan pengembangan Linux ini (SQLite + FFmpeg
 - Overlay hanya untuk gambar diam; overlay video dan animasi belum ada.
 - Batch hanya membuat job per mode logika untuk satu proyek; belum ada penjadwalan batch atau
   antrean prioritas.
-- Job `running` yang macet saat backend masih hidup (bukan karena restart) belum dideteksi otomatis
-  lewat heartbeat; pemulihan berjalan saat backend mulai.
+- Heartbeat hanya mencakup proses FFmpeg di backend ini; job yang macet sebelum FFmpeg mulai
+  (misalnya probe encoder menggantung) belum terdeteksi watchdog.
 - Belum ada refresh token, lupa kata sandi, verifikasi email, 2FA, atau rate limit login.
 - Desktop native Tauri, Docker Compose, PostgreSQL live, dan Google OAuth nyata belum diuji di VM
   ini.

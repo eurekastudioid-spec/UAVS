@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import subprocess
+import sys
+import threading
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -375,3 +378,40 @@ def test_render_spec_includes_overlay_asset(
     assert image_id in {item["assetId"] for item in spec["assets"]}
     stored = db_session.scalars(select(Overlay).where(Overlay.project_id == project_id)).all()
     assert len(stored) == 1
+
+
+def test_watchdog_fails_stalled_ffmpeg_process() -> None:
+    done = threading.Event()
+    result: dict[str, str] = {}
+
+    def run() -> None:
+        status, error = render_service._execute_ffmpeg(
+            "job-stall-test",
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            10.0,
+        )
+        result["status"] = status
+        result["error"] = error
+        done.set()
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while "job-stall-test" not in render_service._HEARTBEATS and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert "job-stall-test" in render_service._HEARTBEATS
+
+    # A fresh heartbeat is left alone.
+    assert render_service.check_stalled_jobs(0.5) == []
+
+    # An old heartbeat makes the watchdog stop the process and fail the attempt.
+    with render_service._LOCK:
+        render_service._HEARTBEATS["job-stall-test"] = time.monotonic() - 10
+    assert render_service.check_stalled_jobs(0.5) == ["job-stall-test"]
+    assert done.wait(timeout=10)
+    worker.join(timeout=2)
+    assert result["status"] == "failed"
+    assert "macet" in result["error"]
+    assert "job-stall-test" not in render_service._PROCESSES
+    assert "job-stall-test" not in render_service._HEARTBEATS
+    assert "job-stall-test" not in render_service.STALLED
