@@ -57,5 +57,6 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
 
 ## Next step
 
-Jalankan verifikasi di Windows + Rust + Docker + PostgreSQL, isi kredensial Google OAuth nyata,
-lalu uji installer NSIS dan dialog native.
+Jalankan verifikasi di Windows + Rust + Docker + PostgreSQL memakai checklist
+`docs/windows-verification.md`, isi kredensial Google OAuth nyata, lalu uji installer NSIS dan
+dialog native.

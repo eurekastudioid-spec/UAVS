@@ -396,7 +396,8 @@ docker compose -f infrastructure/docker-compose.yml up --build
 
 Docker tidak tersedia di lingkungan pengembangan ini, jadi Compose belum dijalankan. Migrasi sudah
 diuji terhadap SQLite; SQL offline PostgreSQL dihasilkan pada PHASE 0 dan skema tidak berubah sejak
-PHASE 0.
+PHASE 0. Checklist verifikasi Windows, Tauri, Docker, dan PostgreSQL ada di
+[docs/windows-verification.md](docs/windows-verification.md).
 
 ## Konfigurasi
 
