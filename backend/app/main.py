@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.db.session import SessionLocal
+from app.services import devices as device_service
 from app.services import render, render_queue, youtube_queue
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -30,6 +31,7 @@ async def lifespan(app: FastAPI):
         )
     render_queue.start_worker()
     render.start_watchdog(settings)
+    device_service.start_command_watchdog(settings)
     youtube_queue.start_worker()
     with SessionLocal() as db:
         recovered = render.recover_stuck_render_jobs(db)

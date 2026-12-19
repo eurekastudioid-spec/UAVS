@@ -125,9 +125,25 @@ async fn download_file(
 }
 
 #[tauri::command]
-fn run_ffmpeg(app: tauri::AppHandle, command_id: String, ffmpeg: String, args: Vec<String>, total_duration: f64) -> Result<String, String> {
+fn run_ffmpeg(
+    app: tauri::AppHandle,
+    command_id: String,
+    ffmpeg: String,
+    args: Vec<String>,
+    total_duration: f64,
+    stall_timeout_seconds: Option<f64>,
+) -> Result<String, String> {
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let stall_seconds = stall_timeout_seconds.unwrap_or(120.0);
+    let stall_limit = if stall_seconds > 0.0 {
+        Some(Duration::from_secs_f64(stall_seconds.max(0.1)))
+    } else {
+        None
+    };
 
     let mut child = Command::new(&ffmpeg)
         .args(&args)
@@ -137,12 +153,51 @@ fn run_ffmpeg(app: tauri::AppHandle, command_id: String, ffmpeg: String, args: V
         .map_err(|error| error.to_string())?;
 
     let stderr = child.stderr.take().ok_or_else(|| "stderr tidak tersedia".to_string())?;
-    let reader = BufReader::new(stderr);
+    let (sender, receiver) = mpsc::channel::<Result<String, String>>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines() {
+            let message = line.map_err(|error| error.to_string());
+            if sender.send(message).is_err() {
+                break;
+            }
+        }
+    });
+
     let mut lines: Vec<String> = Vec::new();
     let mut progress = 0.0f64;
+    let mut last_progress = Instant::now();
 
-    for line in reader.lines() {
-        let line = line.map_err(|error| error.to_string())?;
+    loop {
+        let message = match stall_limit {
+            Some(limit) => {
+                let remaining = limit.saturating_sub(last_progress.elapsed());
+                match receiver.recv_timeout(remaining) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!(
+                            "FFmpeg macet: tidak ada kemajuan selama {:.0} detik; proses dihentikan.",
+                            stall_seconds
+                        ));
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
+            None => match receiver.recv() {
+                Ok(message) => message,
+                Err(_) => break,
+            },
+        };
+        let line = match message {
+            Ok(line) => line,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         lines.push(line.clone());
         if let Some(index) = line.find("time=") {
             let rest = &line[index + 5..];
@@ -152,6 +207,7 @@ fn run_ffmpeg(app: tauri::AppHandle, command_id: String, ffmpeg: String, args: V
                 if let (Ok(hours), Ok(minutes), Ok(seconds)) =
                     (parts[0].parse::<f64>(), parts[1].parse::<f64>(), parts[2].parse::<f64>())
                 {
+                    last_progress = Instant::now();
                     let current = hours * 3600.0 + minutes * 60.0 + seconds;
                     if total_duration > 0.0 {
                         progress = (current / total_duration * 100.0).min(99.0);

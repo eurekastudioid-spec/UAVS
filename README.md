@@ -469,8 +469,11 @@ Google Cloud Console; tanpa itu UI menampilkan status belum dikonfigurasi. Langk
   status `uploading` saat proses mati dipulihkan otomatis saat worker mulai. Analitik baru level
   channel harian.
 - Job render yang `running` saat proses backend mati ditandai `failed` saat backend mulai ulang dan
-  job `queued` lokal dimasukkan ulang ke antrean; job yang macet saat proses masih hidup belum
-  dideteksi lewat heartbeat.
+  job `queued` lokal dimasukkan ulang ke antrean. Job lokal yang macet saat proses masih hidup
+  dihentikan watchdog heartbeat (`RENDER_STALL_TIMEOUT_SECONDS`). Perintah desktop hybrid tanpa
+  aktivitas lebih lama dari `DEVICE_COMMAND_TIMEOUT_SECONDS` ditandai gagal beserta job-nya, dan
+  FFmpeg desktop dihentikan setelah 120 detik tanpa progres. Timeout desktop belum dikompilasi di
+  VM Linux (tidak ada Cargo).
 - Desktop native, Docker Compose, dan PostgreSQL live belum diuji di lingkungan pengembangan ini.
 - Admin Dashboard (`apps/admin`) berjalan terpisah dari Docker Compose web; lihat
   [docs/phase-9.md](docs/phase-9.md). Belum ada refresh token, lupa kata sandi, verifikasi email,
@@ -486,7 +489,7 @@ npm run typecheck
 npm run build
 ```
 
-Hasil terakhir (PHASE 11): 99 tes backend lulus dan 2 di-skip (cek biner `ffmpeg`/`ffprobe` di
+Hasil terakhir (PHASE 11): 102 tes backend lulus dan 2 di-skip (cek biner `ffmpeg`/`ffprobe` di
 lingkungan bersih, butuh biner asli), 29 tes JavaScript lulus, Ruff bersih, typecheck lulus, build
 web/admin/desktop UI lulus. Rincian dan batasan ada di [docs/phase-11.md](docs/phase-11.md)
 dan [docs/phase-10.md](docs/phase-10.md). Dokumen arsitektur ada di [docs/architecture.md](docs/architecture.md).

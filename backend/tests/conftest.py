@@ -14,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import build_engine, get_db
 from app.main import app
+from app.services import devices as device_service
 from app.services import render_queue, youtube_queue
 
 
@@ -61,6 +62,7 @@ def _client_for(session: Session, settings: Settings, engine: Engine) -> TestCli
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     render_queue.start_worker(session_factory=factory, settings=settings)
     youtube_queue.start_worker(session_factory=factory, settings=settings)
+    device_service.start_command_watchdog(settings=settings, session_factory=factory)
 
     def override_get_db() -> Generator[Session, None, None]:
         yield session

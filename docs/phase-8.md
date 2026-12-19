@@ -25,6 +25,13 @@ Status: backend foundation plus outbound desktop connection and render-job dispa
 - Backend menulis body upload ke file `.part`, membatasi ukuran dengan `RENDER_OUTPUT_MAX_BYTES` (default 2 GiB, HTTP 413 bila lewat), memvalidasi hasil dengan FFprobe (HTTP 422 bila bukan video valid, 503 bila FFprobe tidak tersedia), lalu memindahkan file ke path akhir.
 - Upload ulang untuk perintah atau render job yang sudah selesai ditolak dengan HTTP 409; upload ganda yang berjalan bersamaan juga ditolak 409. Batas ukuran juga dikirim di render-spec (`maxOutputBytes`) agar desktop menolak file besar sebelum mengunggah.
 - Saat server mulai, semua file `.part` sisa upload di folder output render dihapus. File hasil final (`.mp4`) dan file lain tidak disentuh.
+- Perintah desktop yang tidak menunjukkan aktivitas lebih lama dari `DEVICE_COMMAND_TIMEOUT_SECONDS`
+  (default 900 detik; 0 = nonaktif) ditandai `failed`, render job `queued`/`running` miliknya
+  ditandai `failed` dengan log, dan perangkat `busy` dikembalikan ke `online`. Pemeriksaan berjalan
+  berkala di backend (`DEVICE_COMMAND_RECLAIM_INTERVAL_SECONDS`, default 30 detik). Laporan hasil
+  terlambat dari desktop tidak dapat mengubah perintah atau job yang sudah selesai.
+- Eksekusi FFmpeg di desktop (`run_ffmpeg`) menghentikan proses dan mengembalikan error bila tidak
+  ada baris progres `time=` selama 120 detik, sehingga desktop yang macet tidak menunggu selamanya.
 
 ## Batasan
 - Desktop agent mengeksekusi perintah render dengan FFmpeg lokal melalui perintah Tauri `run_ffmpeg`, memuat spesifikasi render dari backend, dan melaporkan progres nyata; perintah lain yang belum didukung tetap dilaporkan gagal.

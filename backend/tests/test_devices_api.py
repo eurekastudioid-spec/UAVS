@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.models.render import RenderJob
+from app.models.identity import Device, DeviceCommand
+from app.models.render import RenderJob, RenderLog
+from app.services import devices as device_service
 from app.services import render as render_service
 
 
@@ -290,3 +294,97 @@ def test_command_output_upload_requires_ffprobe(
     )
     assert response.status_code == 503
     assert not (test_settings.render_output_dir / project_id / job_id / f"{job_id}.mp4").exists()
+
+
+def test_reclaim_stale_commands_fails_command_job_and_frees_device(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    device_id, token, project_id, job_id, command_id = _render_command(client, db_session)
+    running = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/result",
+        headers={"X-Device-Token": token},
+        json={"status": "running", "progress": 10},
+    )
+    assert running.status_code == 200, running.text
+    db_session.expire_all()
+    device = db_session.get(Device, device_id)
+    assert device is not None and device.status == "busy"
+
+    # A fresh command must survive an early sweep.
+    assert device_service.reclaim_stale_commands(db_session, 60, now=datetime.now(UTC)) == []
+
+    later = datetime.now(UTC) + timedelta(seconds=120)
+    assert device_service.reclaim_stale_commands(db_session, 60, now=later) == [command_id]
+
+    db_session.expire_all()
+    command = db_session.get(DeviceCommand, command_id)
+    assert command is not None and command.status == "failed"
+    assert command.error is not None and "kedaluwarsa" in command.error
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None and job.status == "failed"
+    assert job.error == command.error
+    assert job.completed_at is not None
+    logs = list(db_session.scalars(select(RenderLog).where(RenderLog.job_id == job_id)).all())
+    assert any("kedaluwarsa" in log.message for log in logs)
+    device = db_session.get(Device, device_id)
+    assert device is not None and device.status == "online"
+
+    # A late success report from the old desktop must not revive the command or job.
+    late = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/result",
+        headers={"X-Device-Token": token},
+        json={"status": "succeeded", "progress": 100},
+    )
+    assert late.status_code == 200, late.text
+    assert late.json()["status"] == "failed"
+    db_session.expire_all()
+    job = db_session.get(RenderJob, job_id)
+    assert job is not None and job.status == "failed"
+
+    # Repeating the sweep changes nothing.
+    assert device_service.reclaim_stale_commands(db_session, 60, now=later + timedelta(seconds=60)) == []
+
+
+def test_reclaim_keeps_pending_command_when_device_has_other_work(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    device_id, _token, _project_id, _job_id, command_id = _render_command(client, db_session)
+    second = client.post(
+        f"/api/v1/devices/{device_id}/commands",
+        json={"commandType": "render", "payload": {"jobId": "job-2"}},
+    )
+    assert second.status_code == 201, second.text
+    second_id = second.json()["id"]
+    # Make the first command look older than the second.
+    first = db_session.get(DeviceCommand, command_id)
+    assert first is not None
+    first.updated_at = datetime.now(UTC) - timedelta(seconds=300)
+    db_session.commit()
+
+    now = datetime.now(UTC)
+    assert device_service.reclaim_stale_commands(db_session, 60, now=now) == [command_id]
+    db_session.expire_all()
+    assert db_session.get(DeviceCommand, command_id).status == "failed"
+    assert db_session.get(DeviceCommand, second_id).status == "pending"
+
+
+def test_reclaim_ignores_terminal_commands_and_disabled_timeout(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    device_id, token, _project_id, job_id, command_id = _render_command(client, db_session)
+    done = client.post(
+        f"/api/v1/devices/{device_id}/commands/{command_id}/result",
+        headers={"X-Device-Token": token},
+        json={"status": "succeeded", "progress": 100},
+    )
+    assert done.status_code == 200, done.text
+    far_future = datetime.now(UTC) + timedelta(days=1)
+    assert device_service.reclaim_stale_commands(db_session, 60, now=far_future) == []
+    db_session.expire_all()
+    assert db_session.get(DeviceCommand, command_id).status == "succeeded"
+    assert db_session.get(RenderJob, job_id).status == "completed"
+    # Timeout zero disables reclaim entirely.
+    assert device_service.reclaim_stale_commands(db_session, 0, now=far_future) == []

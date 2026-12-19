@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     render_output_dir: Path = DATA_DIR / "renders"
     render_output_max_bytes: int = 2 * 1024 * 1024 * 1024
     render_stall_timeout_seconds: float = 120.0
+    device_command_timeout_seconds: float = 900.0
+    device_command_reclaim_interval_seconds: float = 30.0
     ffmpeg_path: str | None = None
     ffprobe_path: str | None = None
     asset_scan_max_files: int = 2000

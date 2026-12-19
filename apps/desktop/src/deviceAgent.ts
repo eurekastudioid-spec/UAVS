@@ -385,6 +385,7 @@ export class DeviceAgent {
           ffmpeg: "ffmpeg",
           args: localArgs.slice(1),
           totalDuration: spec.totalDuration,
+          stallTimeoutSeconds: 120,
         });
         const upload = await invoke<{ status: number; body: string }>("upload_file", {
           url: `${this.config.baseUrl}/devices/${this.state.deviceId}/commands/${commandId}/output`,

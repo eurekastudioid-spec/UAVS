@@ -52,7 +52,10 @@ Rust/Tauri, Docker, PostgreSQL, dan kredensial Google OAuth.
 - Lirik belum dibakar ke video (butuh font sistem yang tidak tersedia di VM pengembangan);
   overlay hanya untuk gambar diam, belum video atau animasi.
 - Heartbeat mendeteksi FFmpeg yang macet saat backend hidup (`RENDER_STALL_TIMEOUT_SECONDS`,
-  default 120 detik); job yang macet sebelum FFmpeg mulai belum tercakup.
+  default 120 detik). Perintah desktop hybrid yang tidak aktif lebih lama dari
+  `DEVICE_COMMAND_TIMEOUT_SECONDS` (default 900 detik; 0 = nonaktif) ditandai gagal beserta render
+  job-nya, dan FFmpeg desktop dihentikan setelah 120 detik tanpa progres. Kode Rust desktop belum
+  dikompilasi di VM Linux ini.
 - Belum ada refresh token, lupa kata sandi, verifikasi email, 2FA, atau rate limit login.
 
 ## Next step
