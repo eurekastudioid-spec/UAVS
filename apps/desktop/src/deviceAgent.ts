@@ -360,26 +360,14 @@ export class DeviceAgent {
       const rewrite = (value: string): string => {
         let result = value;
         for (const [serverPath, localPath] of pathMap) {
-          if (!serverPath) {
-            continue;
-          }
-          const pattern = new RegExp(
-            serverPath
-              .replace(/[\\/]/g, "\u0001")
-              .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-              .split("\u0001")
-              .join("[\\\\/]"),
-            "g",
-          );
-          result = result.replace(pattern, () => localPath);
+          result = rewriteServerPath(result, serverPath, localPath);
         }
         return result;
       };
       const localCommand = spec.command.map(rewrite);
       const localOutput = await join(jobDir, "output.mp4");
-      const normalizePath = (value: string) => value.replace(/[\\/]/g, "/");
       const localArgs = localCommand.map((arg) =>
-        normalizePath(arg) === normalizePath(spec.outputPath) ? localOutput : arg,
+        arePathsEqual(arg, spec.outputPath) ? localOutput : arg,
       );
       await this.reportResult(commandId, "running", 0, null, null);
       let unlisten: (() => void) | undefined;
@@ -455,4 +443,27 @@ export function createFingerprint(): string {
     : `fp-${Math.random().toString(36).slice(2)}`;
   localStorage.setItem("satset.deviceFingerprint", value);
   return value;
+}
+
+export function normalizePathSeparators(value: string): string {
+  return value.replace(/[\\/]/g, "/");
+}
+
+export function arePathsEqual(a: string, b: string): boolean {
+  return normalizePathSeparators(a) === normalizePathSeparators(b);
+}
+
+export function rewriteServerPath(value: string, serverPath: string, localPath: string): string {
+  if (!serverPath) {
+    return value;
+  }
+  const pattern = new RegExp(
+    serverPath
+      .replace(/[\\/]/g, "\u0001")
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .split("\u0001")
+      .join("[\\\\/]"),
+    "g",
+  );
+  return value.replace(pattern, () => localPath);
 }
