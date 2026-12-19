@@ -347,14 +347,12 @@ export class DeviceAgent {
         maxOutputBytes?: number;
         assets?: Array<{ assetId: string; serverPath: string }>;
       };
-      // Download render assets to a local temp folder and rewrite server paths.
       const baseDir = await tempDir();
       const jobDir = await join(baseDir, `satset-render-${commandId}`);
       await invoke("create_dir", { path: jobDir });
       const pathMap = new Map<string, string>();
       for (const asset of spec.assets ?? []) {
         const url = `${this.config.baseUrl}/devices/${this.state.deviceId}/assets/${asset.assetId}/file?projectId=${spec.projectId ?? ""}`;
-        // Use the asset id as the file name. This avoids invalid Windows characters and path separators.
         const localPath = await join(jobDir, asset.assetId);
         await invoke("download_file", { url, token: this.token, path: localPath, maxBytes: null });
         pathMap.set(asset.serverPath, localPath);
